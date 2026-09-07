@@ -28,13 +28,14 @@ export async function POST(
     const group = await query<Record<string, unknown>>(`SELECT code FROM mastergroup WHERE code = ?`, [groupCode])
     if (group.length === 0) return NextResponse.json({ error: 'Group not found' }, { status: 404 })
 
-    await query(
-      `INSERT INTO masterdata (code, groupCode, value, metadata) VALUES (?, ?, ?, ?)`,
-      [code, groupCode, value, metadata || null]
-    )
+    // sp_masterdata_upsert (see lib/sql/procedures.sql) trims the value and rejects a new
+    // row whose value duplicates an existing one in this group (case-insensitive) -- e.g.
+    // adding "Manager" when "Manager " already exists.
+    await query(`CALL sp_masterdata_upsert(?, ?, ?, ?)`, [code, groupCode, value, metadata || null])
     const [newMasterData] = await query<Record<string, unknown>>(`SELECT * FROM masterdata WHERE code = ?`, [code])
     return NextResponse.json(newMasterData, { status: 201 })
-  } catch {
-    return NextResponse.json({ error: 'Failed to create master data' }, { status: 500 })
+  } catch (e: unknown) {
+    const message = (e as { sqlMessage?: string })?.sqlMessage
+    return NextResponse.json({ error: message || 'Failed to create master data' }, { status: message ? 400 : 500 })
   }
 }

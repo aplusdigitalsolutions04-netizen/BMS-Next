@@ -238,6 +238,66 @@ async function ensureColumns() {
   }
 }
 
+// Stored procedures for masterdata/mastergroup writes -- see lib/sql/procedures.sql for the
+// full explanation (that file is the copy meant for manually running against a separately
+// hosted/live database via phpMyAdmin; this keeps the same procedures created automatically
+// on every boot here, dev included). `masterdata` is keyed by `code` alone, so the database
+// doesn't stop two rows meaning the same thing under a different code (e.g. the "MANAGER" /
+// "MANAGER " duplicate role) -- these procedures add that check before every insert.
+async function ensureProcedures() {
+  await getPool().query(`DROP PROCEDURE IF EXISTS sp_mastergroup_upsert`);
+  await getPool().query(`
+    CREATE PROCEDURE sp_mastergroup_upsert(
+      IN p_code VARCHAR(191), IN p_name VARCHAR(191), IN p_description VARCHAR(500)
+    )
+    BEGIN
+      DECLARE v_code VARCHAR(191);
+      SET v_code = UPPER(TRIM(p_code));
+      IF v_code = '' THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Group code cannot be blank';
+      END IF;
+      INSERT INTO mastergroup (code, name, description, isActive)
+      VALUES (v_code, TRIM(p_name), p_description, 1)
+      ON DUPLICATE KEY UPDATE code = code;
+    END
+  `);
+
+  await getPool().query(`DROP PROCEDURE IF EXISTS sp_masterdata_upsert`);
+  await getPool().query(`
+    CREATE PROCEDURE sp_masterdata_upsert(
+      IN p_code VARCHAR(191), IN p_groupCode VARCHAR(191), IN p_value VARCHAR(191), IN p_metadata TEXT
+    )
+    BEGIN
+      -- Explicit COLLATE: masterdata's columns are utf8mb4_unicode_ci, but the database's
+      -- own default collation can differ (e.g. utf8mb4_0900_ai_ci) -- without pinning these
+      -- variables to match, the WHERE comparison below fails with "Illegal mix of collations".
+      DECLARE v_code VARCHAR(191) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+      DECLARE v_value VARCHAR(191) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+      DECLARE v_existingCode VARCHAR(191) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+      SET v_code = TRIM(p_code);
+      SET v_value = TRIM(p_value);
+      IF v_code = '' THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Code cannot be blank';
+      END IF;
+      IF v_value = '' THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Value cannot be blank';
+      END IF;
+      SELECT code INTO v_existingCode
+      FROM masterdata
+      WHERE groupCode = CONVERT(p_groupCode USING utf8mb4) COLLATE utf8mb4_unicode_ci
+        AND isDeleted = 0 AND code <> v_code AND LOWER(TRIM(value)) = LOWER(v_value)
+      LIMIT 1;
+      IF v_existingCode IS NOT NULL THEN
+        SIGNAL SQLSTATE '45000'
+          SET MESSAGE_TEXT = 'An entry with this name already exists in this group (check for extra spaces/case)';
+      END IF;
+      INSERT INTO masterdata (code, groupCode, value, metadata, isActive, isDeleted)
+      VALUES (v_code, p_groupCode, v_value, p_metadata, 1, 0)
+      ON DUPLICATE KEY UPDATE value = v_value, metadata = p_metadata;
+    END
+  `);
+}
+
 // Seed the master-data groups used by Direct Link (item category + client), so the
 // generic /api/master/[groupCode] endpoints work for them out of the box.
 async function ensureSeedData() {
@@ -315,7 +375,7 @@ export async function getBidStatusCodes(): Promise<string[]> {
 // the whole build the instant DATABASE_URL is missing.
 const globalForInit = global as unknown as { __dbInitPromise?: Promise<void> }
 if (process.env.DATABASE_URL) {
-  globalForInit.__dbInitPromise ??= ensureTables().then(() => ensureColumns()).then(() => ensureSeedData())
+  globalForInit.__dbInitPromise ??= ensureTables().then(() => ensureColumns()).then(() => ensureProcedures()).then(() => ensureSeedData())
   globalForInit.__dbInitPromise.catch((err) => console.error('[db init] startup migration failed:', err))
 }
 

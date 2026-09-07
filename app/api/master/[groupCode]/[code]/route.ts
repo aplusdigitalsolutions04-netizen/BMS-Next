@@ -13,35 +13,20 @@ export async function PUT(
       return NextResponse.json({ error: 'value is required' }, { status: 400 })
     }
 
-    // Upsert mastergroup
-    const groupExists = await query<Record<string, unknown>>(`SELECT code FROM mastergroup WHERE code = ?`, [groupCode])
-    if (groupExists.length === 0) {
-      await query(`INSERT INTO mastergroup (code, name) VALUES (?, ?)`, [groupCode, groupCode])
-    }
-
-    // Upsert masterdata -- scoped by groupCode too, since the same short `code` can
-    // legitimately exist in more than one group and must not overwrite the wrong one.
-    const dataExists = await query<Record<string, unknown>>(
-      `SELECT code FROM masterdata WHERE code = ? AND groupCode = ?`, [code, groupCode]
-    )
-    if (dataExists.length === 0) {
-      await query(
-        `INSERT INTO masterdata (code, groupCode, value, metadata) VALUES (?, ?, ?, ?)`,
-        [code, groupCode, value, metadata || null]
-      )
-    } else {
-      await query(
-        `UPDATE masterdata SET value=?, metadata=? WHERE code=? AND groupCode=?`,
-        [value, metadata || null, code, groupCode]
-      )
-    }
+    // sp_mastergroup_upsert / sp_masterdata_upsert (see lib/sql/procedures.sql) trim the
+    // input and reject a new row whose value duplicates an existing one in the same group
+    // (case-insensitive) -- this is what stops e.g. "Manager" and "Manager " (trailing
+    // space) from ending up as two different roles the way they once did.
+    await query(`CALL sp_mastergroup_upsert(?, ?, ?)`, [groupCode, groupCode, null])
+    await query(`CALL sp_masterdata_upsert(?, ?, ?, ?)`, [code, groupCode, value, metadata || null])
 
     const [updated] = await query<Record<string, unknown>>(
       `SELECT * FROM masterdata WHERE code = ? AND groupCode = ?`, [code, groupCode]
     )
     return NextResponse.json(updated)
-  } catch {
-    return NextResponse.json({ error: 'Failed to update master data' }, { status: 500 })
+  } catch (e: unknown) {
+    const message = (e as { sqlMessage?: string })?.sqlMessage
+    return NextResponse.json({ error: message || 'Failed to update master data' }, { status: message ? 400 : 500 })
   }
 }
 

@@ -66,8 +66,11 @@ export function useMasterUpdate() {
       dispatch({ type: 'SET_CLIENTS', payload: parseMasterData('CLIENT') });
 
       toast.success('Successfully saved');
-    } catch {
-      toast.error('Failed to save');
+    } catch (e) {
+      // The API returns a specific message (e.g. a duplicate-name rejection from the
+      // sp_masterdata_upsert stored procedure) when available -- show that instead of a
+      // generic failure so the user knows *why*, not just that it failed.
+      toast.error(axios.isAxiosError(e) && e.response?.data?.error ? e.response.data.error : 'Failed to save');
     }
   };
 }

@@ -66,7 +66,10 @@ export default function RoleManagement() {
       toast.success('Role added successfully');
     } catch (e) {
       console.error(e);
-      toast.error('Failed to add role');
+      // The API returns a specific message (e.g. a duplicate-name rejection from the
+      // sp_masterdata_upsert stored procedure) when available -- show that instead of a
+      // generic failure so the user knows *why*, not just that it failed.
+      toast.error(axios.isAxiosError(e) && e.response?.data?.error ? e.response.data.error : 'Failed to add role');
     }
   };
 
@@ -88,7 +91,7 @@ export default function RoleManagement() {
       dispatch({ type: 'UPDATE_ROLE', payload: { ...role, permissions: newPermissions } });
     } catch (e) {
       console.error(e);
-      toast.error('Failed to update role permissions');
+      toast.error(axios.isAxiosError(e) && e.response?.data?.error ? e.response.data.error : 'Failed to update role permissions');
     }
   };
 
