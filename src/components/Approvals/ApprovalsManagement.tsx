@@ -3,9 +3,10 @@
 import { useEffect, useState } from 'react';
 import axios from 'axios';
 import {
-  ShieldCheck, ShieldX, Clock, FileText, Loader2, Hash, User, AlertTriangle, X, Eye, ExternalLink,
+  ShieldCheck, ShieldX, Clock, FileText, Loader2, Hash, User, AlertTriangle, X, Eye,
 } from 'lucide-react';
 import { useApp } from '../../store/AppContext';
+import Pagination from '../UI/Pagination';
 import toast from 'react-hot-toast';
 import type { FirmDocument } from '../../types';
 
@@ -30,7 +31,6 @@ export default function ApprovalsManagement() {
   const [actionModal, setActionModal] = useState<{ doc: FirmDocument; action: 'approve' | 'reject' } | null>(null);
   const [note, setNote] = useState('');
   const [processingId, setProcessingId] = useState<string | null>(null);
-  const [previewDoc, setPreviewDoc] = useState<FirmDocument | null>(null);
   const [, forceTick] = useState(0);
 
   // Re-render every minute so the countdown stays fresh
@@ -42,6 +42,11 @@ export default function ApprovalsManagement() {
   const pending = documents
     .filter(d => !d.isDeleted && d.approvalStatus === 'PENDING' && d.bidDocumentId)
     .sort((a, b) => (a.uploadDate || '').localeCompare(b.uploadDate || ''));
+
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
+  useEffect(() => { setCurrentPage(1); }, [pending.length, pageSize]);
+  const paginatedPending = pending.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 
   async function handleAction() {
     if (!actionModal) return;
@@ -88,7 +93,7 @@ export default function ApprovalsManagement() {
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {pending.map(doc => {
+          {paginatedPending.map(doc => {
             const firm = firms.find(f => f.id === doc.firmId);
             const remaining = hoursRemaining(doc.uploadDate);
             const urgent = remaining <= 1;
@@ -123,7 +128,7 @@ export default function ApprovalsManagement() {
 
                 <div className="flex items-center gap-2">
                   <button
-                    onClick={() => setPreviewDoc(doc)}
+                    onClick={() => window.open(doc.filePath || '', '_blank', 'noopener,noreferrer')}
                     disabled={!doc.filePath}
                     title={doc.filePath ? 'View document' : 'No file attached'}
                     className={`flex items-center justify-center p-2 rounded-xl border transition disabled:opacity-40 disabled:cursor-not-allowed ${
@@ -148,6 +153,21 @@ export default function ApprovalsManagement() {
               </div>
             );
           })}
+        </div>
+      )}
+
+      {pending.length > 0 && (
+        <div className={`${cardBg} rounded-2xl border`}>
+          <Pagination
+            currentPage={currentPage}
+            setCurrentPage={setCurrentPage}
+            pageSize={pageSize}
+            setPageSize={setPageSize}
+            totalItems={pending.length}
+            darkMode={darkMode}
+            itemLabel="documents"
+            pageSizeOptions={[12, 24, 48, 96]}
+          />
         </div>
       )}
 
@@ -204,39 +224,6 @@ export default function ApprovalsManagement() {
         </div>
       )}
 
-      {/* Preview modal */}
-      {previewDoc && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setPreviewDoc(null)} />
-          <div className={`relative rounded-2xl border shadow-2xl w-full max-w-4xl h-[88vh] flex flex-col overflow-hidden ${
-            darkMode ? 'bg-gray-800 border-gray-700' : 'bg-white border-gray-200'
-          }`}>
-            <div className={`px-5 py-3.5 border-b flex items-center justify-between gap-4 flex-shrink-0 ${
-              darkMode ? 'border-gray-700 bg-gray-900/40' : 'border-gray-200 bg-gray-50'
-            }`}>
-              <div className="flex items-center gap-2.5 min-w-0">
-                <FileText size={16} className="text-blue-500 flex-shrink-0" />
-                <p className={`text-sm font-semibold truncate ${textPrimary}`}>{previewDoc.title}</p>
-              </div>
-              <div className="flex items-center gap-2 flex-shrink-0">
-                <a
-                  href={previewDoc.filePath || undefined}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white transition"
-                >
-                  <ExternalLink size={12} /> Open in New Tab
-                </a>
-                <button onClick={() => setPreviewDoc(null)}
-                  className={`p-1.5 rounded-lg ${darkMode ? 'text-gray-400 hover:bg-gray-700' : 'text-gray-500 hover:bg-gray-200'}`}>
-                  <X size={16} />
-                </button>
-              </div>
-            </div>
-            <iframe src={previewDoc.filePath || undefined} title={previewDoc.title} className="flex-1 w-full bg-white" />
-          </div>
-        </div>
-      )}
     </div>
   );
 }

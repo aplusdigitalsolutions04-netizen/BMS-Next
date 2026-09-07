@@ -6,34 +6,37 @@ import type { ViewMode } from '../../types';
 import branding from '../../config/branding';
 import {
   LayoutDashboard, Building2, FileText, FolderOpen, Users, Shield,
-  ClipboardList, BarChart3, Search, Settings, Bell, Tag, Layers,
-  Clock, ChevronLeft, ChevronRight, FileCode2, ShieldCheck, Table2, ChevronDown, Link2
+  ClipboardList, BarChart3, Search, Settings, Tag, Layers,
+  Clock, ChevronLeft, ChevronRight, FileCode2, ShieldCheck, Table2, ChevronDown, Link2, Bot
 } from 'lucide-react';
 
 export const menuItems: { id: ViewMode; label: string; icon: React.ReactNode; section: string }[] = [
   { id: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard size={20} />, section: 'Main' },
   { id: 'firms', label: 'Firm Management', icon: <Building2 size={20} />, section: 'Firm' },
   { id: 'documents', label: 'Documents', icon: <FileText size={20} />, section: 'Firm' },
-  { id: 'bids', label: 'Bids (AI)', icon: <Layers size={20} />, section: 'Bid' },
+  { id: 'bids', label: 'AI Analyser', icon: <Bot size={20} />, section: 'Bid' },
+  { id: 'saved-bids', label: 'Saved Bids', icon: <FolderOpen size={20} />, section: 'Bid' },
   { id: 'templates', label: 'Bid Templates', icon: <FileCode2 size={20} />, section: 'Bid' },
   { id: 'search', label: 'Advanced Search', icon: <Search size={20} />, section: 'Bid' },
   { id: 'expiry', label: 'Expiry Alerts', icon: <Clock size={20} />, section: 'Bid' },
-  { id: 'direct-link', label: 'Direct Link', icon: <Link2 size={20} />, section: 'Bid' },
+  { id: 'bid-docs', label: 'Bid Documents', icon: <FileText size={20} />, section: 'Bid' },
+  { id: 'direct-link', label: 'Direct Link', icon: <Link2 size={20} />, section: 'DirectLink' },
   { id: 'sheets', label: 'Sheets', icon: <Table2 size={20} />, section: 'Sheets' },
-  { id: 'categories', label: 'Categories', icon: <FolderOpen size={20} />, section: 'Masters' },
-  { id: 'departments', label: 'Departments', icon: <Layers size={20} />, section: 'Masters' },
-  { id: 'tags', label: 'Tags', icon: <Tag size={20} />, section: 'Masters' },
+  { id: 'categories', label: 'Document Categories', icon: <FolderOpen size={20} />, section: 'Masters' },
+  { id: 'departments', label: 'Departments ', icon: <Layers size={20} />, section: 'Masters' },
+  { id: 'tags', label: 'Tag Master', icon: <Tag size={20} />, section: 'Masters' },
   { id: 'statuses', label: 'Doc Statuses', icon: <ClipboardList size={20} />, section: 'Masters' },
   { id: 'firm-types', label: 'Firm Types', icon: <Building2 size={20} />, section: 'Masters' },
   { id: 'bid-categories', label: 'Bid Categories', icon: <Tag size={20} />, section: 'Masters' },
   { id: 'item-categories', label: 'Item Categories', icon: <Tag size={20} />, section: 'Masters' },
-  { id: 'clients', label: 'Clients', icon: <Users size={20} />, section: 'Masters' },
+  { id: 'clients', label: 'Client Master', icon: <Users size={20} />, section: 'Masters' },
   { id: 'users', label: 'Users', icon: <Users size={20} />, section: 'Admin' },
   { id: 'roles', label: 'Roles & Permissions', icon: <Shield size={20} />, section: 'Admin' },
-  { id: 'approvals', label: 'Document Approvals', icon: <ShieldCheck size={20} />, section: 'Admin' },
+  { id: 'approvals', label: 'Document Approvals', icon: <ShieldCheck size={20} />, section: 'Standalone' },
   { id: 'audit', label: 'Audit Trail', icon: <ClipboardList size={20} />, section: 'Admin' },
   { id: 'reports', label: 'Reports', icon: <BarChart3 size={20} />, section: 'Admin' },
-  { id: 'notifications', label: 'Notifications', icon: <Bell size={20} />, section: 'Standalone' },
+  // Notifications and Google Drive live as tabs inside the Settings page (see Settings.tsx)
+  // rather than as their own sidebar entries.
   { id: 'settings', label: 'Settings', icon: <Settings size={20} />, section: 'System' },
 ];
 
@@ -42,20 +45,49 @@ export default function Sidebar() {
   const { currentView, sidebarOpen, darkMode, notifications } = state;
   const unreadCount = notifications.filter(n => !n.isRead).length;
 
-  const sections = ['Main', 'Firm', 'Bid', 'Sheets', 'Masters', 'Admin', 'Standalone', 'System'];
+  // "Bid Documents" and "Saved Bids" each have their own sidebar entry, but they're really
+  // tabs inside the "Bids" page (BidManagement) rather than separate routes -- landing there
+  // directly means pre-selecting that tab (same mechanism the Dashboard's "Saved Bids" card
+  // uses) and then navigating to the "bids" view underneath it. "AI Analyser" (id 'bids')
+  // needs the flag cleared explicitly, otherwise a stale flag from a previous visit to one
+  // of the other two tabs would override it.
+  function navigateTo(id: string) {
+    dispatch({ type: 'SET_VIEW', payload: id as any });
+    window.history.pushState(null, '', `/${id}`);
+  }
 
-  const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({
-    Firm: true,
-    Bid: true,
-    Sheets: true,
-    Masters: true,
-    Admin: true,
-    System: true
+  const sections = ['Main', 'Firm', 'Bid', 'DirectLink', 'Sheets', 'Masters', 'Admin', 'Standalone', 'System'];
+
+  // All folders start collapsed on a fresh login/reload; a user's own expand/collapse choices
+  // are then persisted (see below) so they aren't reset every time.
+  const DEFAULT_EXPANDED_SECTIONS: Record<string, boolean> = {
+    Firm: false,
+    Bid: false,
+    Sheets: false,
+    Masters: false,
+    Admin: false,
+    System: false
+  };
+
+  // Persisted so a reload keeps whichever folders the user collapsed instead of re-opening
+  // everything every time.
+  const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>(() => {
+    if (typeof window === 'undefined') return DEFAULT_EXPANDED_SECTIONS;
+    try {
+      const saved = localStorage.getItem('sidebarExpandedSections');
+      return saved ? { ...DEFAULT_EXPANDED_SECTIONS, ...JSON.parse(saved) } : DEFAULT_EXPANDED_SECTIONS;
+    } catch {
+      return DEFAULT_EXPANDED_SECTIONS;
+    }
   });
 
   const toggleSection = (section: string) => {
     if (sidebarOpen) {
-      setExpandedSections(prev => ({ ...prev, [section]: !prev[section] }));
+      setExpandedSections(prev => {
+        const next = { ...prev, [section]: !prev[section] };
+        localStorage.setItem('sidebarExpandedSections', JSON.stringify(next));
+        return next;
+      });
     }
   };
 
@@ -71,12 +103,14 @@ export default function Sidebar() {
           <div className={`border-b ${darkMode ? 'border-gray-700' : 'border-gray-200'}`}>
             {logoSrc ? (
               <>
-                <img
-                  src={logoSrc}
-                  alt="Company Logo"
-                  className="w-full object-contain"
-                  style={{ maxHeight: sidebarOpen ? '80px' : '56px', transition: 'max-height 0.3s' }}
-                />
+                <div className={darkMode ? 'bg-white/90 py-2' : ''}>
+                  <img
+                    src={logoSrc}
+                    alt="Company Logo"
+                    className="w-full object-contain"
+                    style={{ maxHeight: sidebarOpen ? '80px' : '56px', transition: 'max-height 0.3s' }}
+                  />
+                </div>
                 {sidebarOpen && appName && (
                   <div className={`text-center px-3 py-2 font-bold text-sm ${darkMode ? 'text-white' : 'text-gray-900'}`}>
                     {appName}
@@ -125,8 +159,8 @@ export default function Sidebar() {
           
           if (items.length === 0) return null;
 
-          // For the "Main", "Standalone", "Sheets", or "System" section, render direct links. For others, render a Dropdown Folder.
-          const isDropdown = !['Main', 'Standalone', 'Sheets', 'System'].includes(section);
+          // For the "Main", "Standalone", "Sheets", "DirectLink", or "System" section, render direct links. For others, render a Dropdown Folder.
+          const isDropdown = !['Main', 'Standalone', 'Sheets', 'DirectLink', 'System'].includes(section);
           const isExpanded = !sidebarOpen || expandedSections[section] !== false;
 
           if (!isDropdown) {
@@ -137,10 +171,7 @@ export default function Sidebar() {
                   return (
                     <button
                       key={item.id}
-                      onClick={() => {
-                        dispatch({ type: 'SET_VIEW', payload: item.id })
-                        window.history.pushState(null, '', `/${item.id}`)
-                      }}
+                      onClick={() => navigateTo(item.id)}
                       className={`relative w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-all duration-200 group ${
                         isActive
                           ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md shadow-blue-500/30'
@@ -200,14 +231,14 @@ export default function Sidebar() {
               <div className={`transition-all duration-300 overflow-hidden ${isExpanded ? 'max-h-[1000px] opacity-100 mt-1' : 'max-h-0 opacity-0'}`}>
                 <div className={`${sidebarOpen ? 'pl-9 space-y-0.5' : 'space-y-0.5'}`}>
                   {items.map(item => {
-                    const isActive = currentView === item.id;
+                    // Notifications and Google Drive are tabs inside the Settings page, so the
+                    // "Settings" sidebar entry stays highlighted while either of those is open too.
+                    const isActive = currentView === item.id ||
+                      (item.id === 'settings' && (currentView === 'notifications' || currentView === 'google-drive'));
                     return (
                       <button
                         key={item.id}
-                        onClick={() => {
-                          dispatch({ type: 'SET_VIEW', payload: item.id })
-                          window.history.pushState(null, '', `/${item.id}`)
-                        }}
+                        onClick={() => navigateTo(item.id)}
                         className={`relative w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-all duration-200 group ${
                           isActive
                             ? 'bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400'
@@ -222,7 +253,7 @@ export default function Sidebar() {
                         )}
                         {!sidebarOpen && <span className={`flex-shrink-0 transition-transform duration-200 ${!isActive ? 'group-hover:scale-110' : ''}`}>{item.icon}</span>}
                         {sidebarOpen && <span className="truncate">{item.label}</span>}
-                        {sidebarOpen && item.id === 'notifications' && unreadCount > 0 && (
+                        {sidebarOpen && item.id === 'settings' && unreadCount > 0 && (
                           <span className={`ml-auto text-xs px-2 py-0.5 rounded-full ${
                             isActive ? 'bg-blue-100 text-blue-700' : 'bg-red-100 text-red-600'
                           }`}>

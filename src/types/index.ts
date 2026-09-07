@@ -224,4 +224,4 @@ export interface BidTemplate {
   firm?: { id: string; name: string; firmCode: string } | null;
 }
 
-export type ViewMode = 'dashboard' | 'firms' | 'documents' | 'categories' | 'departments' | 'tags' | 'statuses' | 'firm-types' | 'bid-categories' | 'item-categories' | 'clients' | 'users' | 'roles' | 'audit' | 'reports' | 'search' | 'settings' | 'expiry' | 'notifications' | 'profile' | 'bids' | 'templates' | 'approvals' | 'sheets' | 'direct-link';
+export type ViewMode = 'dashboard' | 'firms' | 'documents' | 'categories' | 'departments' | 'tags' | 'statuses' | 'firm-types' | 'bid-categories' | 'item-categories' | 'clients' | 'users' | 'roles' | 'audit' | 'reports' | 'search' | 'settings' | 'expiry' | 'notifications' | 'profile' | 'bids' | 'saved-bids' | 'bid-docs' | 'templates' | 'approvals' | 'sheets' | 'direct-link' | 'google-drive';

@@ -1,11 +1,12 @@
 'use client'
 
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import axios from 'axios';
 import { useApp } from '../../store/AppContext';
 import type { BidTemplate } from '../../types';
 import Modal from '../UI/Modal';
 import ConfirmModal from '../UI/ConfirmModal';
+import Pagination from '../UI/Pagination';
 import toast from 'react-hot-toast';
 import { marked } from 'marked';
 import {
@@ -50,7 +51,12 @@ export default function TemplateManagement() {
     return true;
   });
 
-  //  Open / close 
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(12);
+  useEffect(() => { setCurrentPage(1); }, [search, filterFirm, pageSize]);
+  const paginatedTemplates = filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+
+  //  Open / close
   function openAdd() {
     setEditing(null);
     setForm({ ...emptyForm, firmId: filterFirm !== 'all' ? filterFirm : '' });
@@ -206,7 +212,7 @@ export default function TemplateManagement() {
         </div>
       ) : (
         <div className="space-y-4">
-          {filtered.map(t => {
+          {paginatedTemplates.map(t => {
             const firm       = firms.find(f => f.id === t.firmId);
             const isExpanded = expandedId === t.id;
             const isCopied   = copiedId === t.id;
@@ -321,6 +327,18 @@ export default function TemplateManagement() {
               </div>
             );
           })}
+          <div className={`${cardBg} rounded-2xl border`}>
+            <Pagination
+              currentPage={currentPage}
+              setCurrentPage={setCurrentPage}
+              pageSize={pageSize}
+              setPageSize={setPageSize}
+              totalItems={filtered.length}
+              darkMode={darkMode}
+              itemLabel="templates"
+              pageSizeOptions={[12, 24, 48, 96]}
+            />
+          </div>
         </div>
       )}
 

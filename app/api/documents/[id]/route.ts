@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { query } from '@/lib/db'
 import { dispatchNotification } from '@/lib/email'
-import { saveUploadedFile } from '@/lib/uploads'
+import { saveUploadedFile, getFirmName } from '@/lib/uploads'
 
 export async function PUT(
   req: NextRequest,
@@ -49,7 +49,8 @@ export async function PUT(
     }
 
     if (file && file.size > 0) {
-      const saved = await saveUploadedFile(file, 'file')
+      const companyName = await getFirmName(firmId)
+      const saved = await saveUploadedFile(file, 'file', { folder: 'document', companyName })
       metaFields.fileName = saved.fileName
       metaFields.fileSize = saved.fileSize
       metaFields.fileType = saved.fileType

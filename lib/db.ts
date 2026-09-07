@@ -11,16 +11,52 @@ function parseDbUrl(url: string) {
   }
 }
 
-const pool = mysql.createPool({
+// In Next.js dev mode, editing any file that imports this module makes webpack re-evaluate
+// it on the next request, which would otherwise call mysql.createPool() again and leak the
+// previous pool's connections. Stashing the pool on `global` survives that module reload so
+// dev-server hot-reloading reuses the same pool instead of piling up new ones.
+const globalForDb = global as unknown as { __mysqlPool?: mysql.Pool }
+
+const isNewPool = !globalForDb.__mysqlPool
+const pool = globalForDb.__mysqlPool ?? mysql.createPool({
   ...parseDbUrl(process.env.DATABASE_URL!),
   waitForConnections: true,
   connectionLimit: 10,
 })
 
+if (process.env.NODE_ENV !== 'production') {
+  globalForDb.__mysqlPool = pool
+}
+
+// mysql2 pools can develop a connection-level problem in the background (the DB host
+// silently dropping an idle connection, a network blip, etc.) that never surfaces as a
+// normal query error -- it only shows up here. Without this listener that failure mode is
+// invisible: queries start throwing generic errors with no indication *why*, and nothing
+// in the terminal explains it. Logging it here means the real cause is always on record.
+// mysql2's promise-wrapped Pool does emit 'error' at runtime, but its type declarations
+// only list 'connection'/'acquire'/'release'/'enqueue' -- so this needs an EventEmitter
+// cast to register the listener without a bogus type error.
+// Only attach this once per actual pool (isNewPool), not on every hot-reload re-evaluation
+// of this module -- otherwise listeners pile up on the same reused pool and Node eventually
+// warns about (and risks) a memory leak.
+if (isNewPool) {
+  ;(pool as unknown as import('events').EventEmitter).on('error', (err: { code?: string; message?: string }) => {
+    console.error('[mysql pool error]', err.code, err.message)
+  })
+}
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function query<T = unknown>(sql: string, params?: any[]): Promise<T[]> {
-  const [rows] = await pool.execute(sql, params)
-  return rows as T[]
+  try {
+    const [rows] = await pool.execute(sql, params)
+    return rows as T[]
+  } catch (err) {
+    const e = err as { code?: string; errno?: number; sqlMessage?: string; message?: string }
+    console.error(
+      `[db query failed] code=${e.code} errno=${e.errno} msg=${e.sqlMessage || e.message}\n  sql: ${sql.replace(/\s+/g, ' ').trim().slice(0, 300)}`
+    )
+    throw err
+  }
 }
 
 // Runs a series of statements on a single connection inside a transaction, rolling back
@@ -57,6 +93,8 @@ async function ensureTables() {
       name VARCHAR(255) NOT NULL,
       createdBy VARCHAR(255),
       isDeleted TINYINT(1) DEFAULT 0,
+      shareToken VARCHAR(100) UNIQUE,
+      shareMode VARCHAR(20) DEFAULT 'NONE',
       createdOn DATETIME DEFAULT CURRENT_TIMESTAMP,
       updatedOn DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
     )`,
@@ -103,6 +141,24 @@ async function ensureTables() {
       isDeleted TINYINT(1) DEFAULT 0,
       createdOn DATETIME DEFAULT CURRENT_TIMESTAMP,
       updatedOn DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+    )`,
+    // Maps a locally-generated filename (the same string every upload route already stores
+    // and builds /uploads/<filename> URLs from) to the Google Drive file that actually holds
+    // the bytes -- see lib/uploads.ts and lib/googleDrive.ts.
+    `CREATE TABLE IF NOT EXISTS \`drive_files\` (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      filename VARCHAR(255) NOT NULL UNIQUE,
+      driveFileId VARCHAR(255) NOT NULL,
+      mimetype VARCHAR(255),
+      size BIGINT,
+      createdOn DATETIME DEFAULT CURRENT_TIMESTAMP
+    )`,
+    // Stores the one admin Google account's OAuth refresh token that authorizes every
+    // Drive upload/download -- see lib/googleDrive.ts.
+    `CREATE TABLE IF NOT EXISTS \`google_drive_auth\` (
+      id INT PRIMARY KEY,
+      refreshToken TEXT NOT NULL,
+      updatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
     )`
   ];
 
@@ -125,9 +181,18 @@ async function ensureColumns() {
     // Master data fixes
     'ALTER TABLE `masterdata` ADD COLUMN isDeleted TINYINT(1) DEFAULT 0',
     'ALTER TABLE `mastergroup` ADD COLUMN isDeleted TINYINT(1) DEFAULT 0',
+    // Advanced sheet sharing
+    'ALTER TABLE `advanced_sheet` ADD COLUMN shareToken VARCHAR(100) UNIQUE',
+    'ALTER TABLE `advanced_sheet` ADD COLUMN shareMode VARCHAR(20) DEFAULT "NONE"',
     // Bid document fixes
     'ALTER TABLE `biddocument` ADD COLUMN isDeleted TINYINT(1) DEFAULT 0',
     'ALTER TABLE `biddocument` ADD COLUMN categoryCode VARCHAR(255)',
+    // Add bidStatus to track the GeM bid evaluation stage -- no default, so a newly
+    // saved bid has no status until the user explicitly picks one (UI shows a neutral
+    // "Select Status" placeholder rather than silently assuming the first stage).
+    'ALTER TABLE `biddocument` ADD COLUMN bidStatus VARCHAR(50) DEFAULT NULL',
+    // Column already existed with an old default ("PENDING") on running databases -- drop it.
+    'ALTER TABLE `biddocument` MODIFY COLUMN bidStatus VARCHAR(50) DEFAULT NULL',
     // Persist the regex-cleaned "Buyer Added Bid Specific Terms & Conditions" text (footer/disclaimer/page-number stripped)
     // so document generation from the Saved Bids tab uses the same clean source as generating right after analysis.
     'ALTER TABLE `biddocument` ADD COLUMN buyerTerms TEXT',
@@ -176,6 +241,7 @@ async function ensureSeedData() {
     ['ITEM_CATEGORY', 'ITEM CATEGORY', 'Categories for Direct Link product entries'],
     ['CLIENT', 'CLIENT', 'Clients for Direct Link product entries'],
     ['LOCATION', 'LOCATION', 'Locations a Direct Link entry can be tagged for'],
+    ['BID_STATUS', 'BID STATUS', 'Allowed statuses for a saved bid (won/lost/pending)'],
   ];
   for (const [code, name, description] of groups) {
     try {
@@ -187,9 +253,59 @@ async function ensureSeedData() {
       console.error(`Error seeding ${code} group:`, e.message);
     }
   }
+
+  const bidStatuses: [string, string, number][] = [
+    ['EVAL_SINGLE_PACKET', 'Evaluation :- IN Single Packet Bid', 1],
+    ['FIN_EVAL_TWO_PACKET', 'Financial Evaluation:- IN Two Packet Bid', 2],
+    ['TECH_EVALUATED', 'Technical Evaluated', 3],
+    ['BID_RA_AWARDED', 'Bid /RA Awarded', 4],
+  ];
+  for (const [code, value, sortOrder] of bidStatuses) {
+    try {
+      await pool.execute(
+        `INSERT INTO masterdata (code, groupCode, value, sortOrder, isDeleted) VALUES (?, 'BID_STATUS', ?, ?, 0)
+         ON DUPLICATE KEY UPDATE value = VALUES(value), sortOrder = VALUES(sortOrder), isDeleted = 0`,
+        [code, value, sortOrder]
+      );
+    } catch (e: any) {
+      console.error(`Error seeding BID_STATUS entry ${code}:`, e.message);
+    }
+  }
+  // Replaced the old PENDING/WON/LOST set with the GeM evaluation-stage statuses above --
+  // soft-delete any leftover old codes so they stop showing up as selectable options.
+  try {
+    await pool.execute(
+      `UPDATE masterdata SET isDeleted = 1 WHERE groupCode = 'BID_STATUS' AND code IN ('PENDING', 'WON', 'LOST')`
+    )
+    // Carry existing bids forward onto the new statuses: WON maps to the final "Awarded"
+    // stage. PENDING/LOST have no real equivalent stage, so leave those (and bids that
+    // never had a status) unset -- the UI shows a neutral "Select Status" placeholder
+    // rather than silently assuming the first evaluation stage.
+    await pool.execute(`UPDATE biddocument SET bidStatus = 'BID_RA_AWARDED' WHERE bidStatus = 'WON'`)
+    await pool.execute(`UPDATE biddocument SET bidStatus = NULL WHERE bidStatus IN ('PENDING', 'LOST')`)
+  } catch (e: any) {
+    console.error('Error migrating old BID_STATUS values:', e.message)
+  }
 }
 
-// Run this once when the DB pool is created
-ensureTables().then(() => ensureColumns()).then(() => ensureSeedData());
+// Fetch the allowed bid status codes from masterdata (BID_STATUS group) so the
+// valid set lives in the database rather than being hardcoded in route handlers.
+export async function getBidStatusCodes(): Promise<string[]> {
+  const rows = await query<{ code: string }>(
+    `SELECT code FROM masterdata WHERE groupCode = 'BID_STATUS' AND isDeleted = 0 ORDER BY sortOrder ASC`
+  )
+  return rows.map(r => r.code)
+}
+
+// Run this once per actual process, not once per module re-evaluation. In dev, editing any
+// file that (transitively) imports this module makes webpack hot-reload it -- without this
+// guard that re-ran every CREATE TABLE / ALTER TABLE / seed statement again on every such
+// edit, concurrently with whatever request handlers were using the shared pool at that
+// moment. A request touching a table mid-ALTER could then get a transient, irreproducible
+// error (the same query always succeeds when re-run standalone afterwards) -- this was the
+// most likely cause of the random, hard-to-reproduce 500s seen on unrelated routes.
+const globalForInit = global as unknown as { __dbInitPromise?: Promise<void> }
+globalForInit.__dbInitPromise ??= ensureTables().then(() => ensureColumns()).then(() => ensureSeedData())
+globalForInit.__dbInitPromise.catch((err) => console.error('[db init] startup migration failed:', err))
 
 export default pool

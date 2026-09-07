@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { query } from '@/lib/db'
+import { query, getBidStatusCodes } from '@/lib/db'
 
 export async function GET() {
   try {
     const bids = await query<Record<string, unknown>>(
-      `SELECT id, gemOrderId, title, fileName, filePath, uploadedBy, offeredProduct, categoryCode, buyerTerms, createdOn
+      `SELECT id, gemOrderId, title, fileName, filePath, uploadedBy, offeredProduct, categoryCode, buyerTerms, bidStatus, extractedSummary, createdOn
        FROM biddocument WHERE isDeleted = 0 ORDER BY createdOn DESC LIMIT 500`
     )
 
@@ -40,7 +40,7 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
-    const { title, gemOrderId, fileName, filePath, uploadedBy, extractedSummary, parameters, offeredProduct, categoryCode, buyerTerms } =
+    const { title, gemOrderId, fileName, filePath, uploadedBy, extractedSummary, parameters, offeredProduct, categoryCode, buyerTerms, bidStatus } =
       await req.json()
 
     if (!fileName || !extractedSummary) {
@@ -50,13 +50,20 @@ export async function POST(req: NextRequest) {
       )
     }
 
+    if (bidStatus !== undefined && bidStatus !== null) {
+      const allowedStatuses = await getBidStatusCodes()
+      if (!allowedStatuses.includes(bidStatus)) {
+        return NextResponse.json({ error: 'Invalid bidStatus' }, { status: 400 })
+      }
+    }
+
     const bidId = crypto.randomUUID()
     const bidTitle = title || fileName.replace(/\.pdf$/i, '')
 
     await query(
-      `INSERT INTO biddocument (id, gemOrderId, title, fileName, filePath, uploadedBy, extractedSummary, offeredProduct, categoryCode, buyerTerms, createdOn)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
-      [bidId, gemOrderId || null, bidTitle, fileName, filePath || '', uploadedBy || null, extractedSummary, offeredProduct || null, categoryCode || null, buyerTerms || null]
+      `INSERT INTO biddocument (id, gemOrderId, title, fileName, filePath, uploadedBy, extractedSummary, offeredProduct, categoryCode, buyerTerms, bidStatus, createdOn)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
+      [bidId, gemOrderId || null, bidTitle, fileName, filePath || '', uploadedBy || null, extractedSummary, offeredProduct || null, categoryCode || null, buyerTerms || null, bidStatus || null]
     )
 
     if (parameters && Array.isArray(parameters)) {

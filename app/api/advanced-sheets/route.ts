@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { query } from '@/lib/db'
+import crypto from 'crypto'
 
 export async function GET() {
   try {
@@ -21,29 +22,23 @@ export async function POST(req: NextRequest) {
     }
 
     const id = crypto.randomUUID()
-    
-    // Default initial empty sheet data for FortuneSheet
-    const initialData = [
-      {
-        name: "Sheet1",
-        color: "",
-        status: 1,
-        order: 0,
-        celldata: [],
-        row: 36,
-        column: 18,
-        config: {},
-        index: "sheet_01",
-      }
-    ];
+
+    // The workbook's grid data isn't stored on advanced_sheet itself -- it lives in
+    // advanced_sheet_tabs (one row per sheet tab) + advanced_sheet_cells (one row per
+    // cell), same as GET/PUT /api/advanced-sheets/[id] already expect. A new workbook
+    // just needs one empty "Sheet1" tab row; there are no cells yet.
+    await query(
+      `INSERT INTO advanced_sheet (id, name, createdBy, isDeleted) VALUES (?, ?, ?, 0)`,
+      [id, String(name).trim(), createdBy || 'System']
+    )
 
     await query(
-      `INSERT INTO advanced_sheet (id, name, data, createdBy, isDeleted) VALUES (?, ?, ?, ?, 0)`,
-      [id, String(name).trim(), JSON.stringify(initialData), createdBy || 'System']
+      `INSERT INTO advanced_sheet_tabs (id, workbook_id, sheet_index, tab_name, config) VALUES (?, ?, ?, ?, ?)`,
+      [crypto.randomUUID(), id, 'sheet_01', 'Sheet1', JSON.stringify({ color: '', status: 1, order: 0, row: 36, column: 18 })]
     )
 
     const [sheet] = await query<Record<string, unknown>>(
-      `SELECT id, name, data, createdBy, createdOn, updatedOn FROM advanced_sheet WHERE id = ?`,
+      `SELECT id, name, createdBy, createdOn, updatedOn FROM advanced_sheet WHERE id = ?`,
       [id]
     )
     return NextResponse.json(sheet, { status: 201 })

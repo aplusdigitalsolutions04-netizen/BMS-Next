@@ -39,6 +39,7 @@ export default function SavedBidsTab({
   const [search, setSearch]                   = useState('');
   const [categoryFilter, setCategoryFilter]   = useState('');
   const [currentPage, setCurrentPage]         = useState(1);
+  const [pageSize, setPageSize]               = useState(10);
   const [showColumnFilter, setShowColumnFilter] = useState(false);
   const [hiddenColumns, setHiddenColumns]     = useState<Set<string>>(new Set());
   const columnFilterRef                       = useRef<HTMLDivElement>(null);
@@ -48,6 +49,16 @@ export default function SavedBidsTab({
   const [bidToDelete, setBidToDelete]   = useState<string | null>(null);
   const [assignMenu, setAssignMenu]     = useState<string | null>(null);
   const [assigningBid, setAssigningBid] = useState<string | null>(null);
+  const [bidStatusOptions, setBidStatusOptions] = useState<{ code: string; value: string }[]>([]);
+
+  useEffect(() => {
+    axios.get('/api/master')
+      .then(res => {
+        const group = (res.data || []).find((g: { code: string }) => g.code === 'BID_STATUS');
+        setBidStatusOptions(group?.masterData || []);
+      })
+      .catch(() => setBidStatusOptions([]));
+  }, []);
 
   const tableScrollRef = useRef<HTMLDivElement>(null);
   const [panelWidth, setPanelWidth] = useState(0);
@@ -124,6 +135,7 @@ export default function SavedBidsTab({
         offeredProduct: null,
         categoryCode: manualBasics.categoryCode || null,
         buyerTerms: null,
+        bidStatus: null
       });
       toast.success('Bid added successfully!');
       setShowManualModal(false);
@@ -135,7 +147,7 @@ export default function SavedBidsTab({
     }
   }
 
-  useEffect(() => { setCurrentPage(1); }, [search, categoryFilter]);
+  useEffect(() => { setCurrentPage(1); }, [search, categoryFilter, pageSize]);
 
   useEffect(() => {
     function handleClickOutside(e: MouseEvent) {
@@ -174,7 +186,6 @@ export default function SavedBidsTab({
   ));
   const visibleParameterKeys = allParameterKeys.filter(k => !hiddenColumns.has(k));
 
-  const pageSize = 10;
   const totalPages = Math.ceil(filteredBids.length / pageSize);
   const paginatedBids = filteredBids.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 
@@ -223,6 +234,16 @@ export default function SavedBidsTab({
       toast.error('Failed to assign bid');
     } finally {
       setAssigningBid(null);
+    }
+  }
+
+  async function handleStatusChange(bidId: string, newStatus: string) {
+    try {
+      await axios.patch(`/api/bids/${bidId}`, { bidStatus: newStatus });
+      setSavedBids(prev => prev.map(b => b.id === bidId ? { ...b, bidStatus: newStatus } : b));
+      toast.success('Bid status updated');
+    } catch {
+      toast.error('Failed to update status');
     }
   }
 
@@ -430,6 +451,7 @@ export default function SavedBidsTab({
                 <tr>
                   <th className={`px-3 py-2.5 font-medium text-xs ${textPrimary} border-b border-r ${darkMode ? 'border-gray-700' : 'border-gray-200'} w-12 text-center`}>#</th>
                   <th className={`px-3 py-2.5 font-medium text-xs ${textPrimary} border-b border-r ${darkMode ? 'border-gray-700' : 'border-gray-200'} min-w-[180px] max-w-[220px]`}>Bid Details</th>
+                  <th className={`px-3 py-2.5 font-medium text-xs ${textPrimary} border-b border-r ${darkMode ? 'border-gray-700' : 'border-gray-200'} w-[240px] text-center`}>Status</th>
                   {visibleParameterKeys.map(key => (
                     <th key={key} className={`px-3 py-2.5 font-medium text-xs ${textPrimary} border-b border-r ${darkMode ? 'border-gray-700' : 'border-gray-200'} min-w-[200px] max-w-[280px] align-top whitespace-nowrap`}>
                       {key}
@@ -475,6 +497,36 @@ export default function SavedBidsTab({
                               👤 {bid.uploadedBy}
                             </span>
                           )}
+                        </div>
+                      </td>
+                      <td className={`px-4 py-3 border-r ${darkMode ? 'border-gray-700' : 'border-gray-200'} min-w-[240px] text-center`}>
+                        <div className="relative inline-block w-full">
+                          <select
+                            value={bid.bidStatus || ''}
+                            onChange={(e) => handleStatusChange(bid.id, e.target.value)}
+                            className={`w-full appearance-none px-2 py-1.5 pr-6 rounded-lg text-[11px] font-bold outline-none transition cursor-pointer border whitespace-nowrap ${
+                              bid.bidStatus === 'BID_RA_AWARDED'
+                                ? darkMode ? 'bg-emerald-900/30 text-emerald-400 border-emerald-800' : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : darkMode ? 'bg-gray-800 text-gray-300 border-gray-600' : 'bg-white text-gray-600 border-gray-300'
+                            }`}
+                          >
+                            <option value="" disabled>Select Status</option>
+                            {(bidStatusOptions.length > 0 ? bidStatusOptions : [
+                              { code: 'EVAL_SINGLE_PACKET', value: 'Evaluation :- IN Single Packet Bid' },
+                              { code: 'FIN_EVAL_TWO_PACKET', value: 'Financial Evaluation:- IN Two Packet Bid' },
+                              { code: 'TECH_EVALUATED', value: 'Technical Evaluated' },
+                              { code: 'BID_RA_AWARDED', value: 'Bid /RA Awarded' },
+                            ]).map(opt => (
+                              <option key={opt.code} value={opt.code}>{opt.value}</option>
+                            ))}
+                          </select>
+                          <div className={`pointer-events-none absolute inset-y-0 right-0 flex items-center px-1.5 ${
+                            bid.bidStatus === 'BID_RA_AWARDED'
+                              ? darkMode ? 'text-emerald-500' : 'text-emerald-600'
+                              : textSecondary
+                          }`}>
+                            <svg className="fill-current h-3 w-3" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><path d="M9.293 12.95l.707.707L15.657 8l-1.414-1.414L10 10.828 5.757 6.586 4.343 8z"/></svg>
+                          </div>
                         </div>
                       </td>
                       {visibleParameterKeys.map(key => {
@@ -593,7 +645,7 @@ export default function SavedBidsTab({
 
                     {expandedId === bid.id && (
                       <tr className={`${darkMode ? 'bg-gray-800' : 'bg-gray-50'}`}>
-                        <td colSpan={allParameterKeys.length + 3} className="p-0">
+                        <td colSpan={allParameterKeys.length + 4} className="p-0">
                           <div
                             className="sticky left-0"
                             style={{ width: panelWidth ? `${panelWidth}px` : '100%' }}
@@ -627,6 +679,71 @@ export default function SavedBidsTab({
                                 >
                                   <X size={13} /> Close
                                 </button>
+                              </div>
+                            </div>
+
+                            {/* BID LIFECYCLE STEPPER */}
+                            <div className={`px-8 py-6 border-b ${divider} ${darkMode ? 'bg-gray-800/50' : 'bg-white'}`}>
+                              <p className={`text-sm font-bold mb-6 ${textPrimary}`}>Bid Progress</p>
+                              <div className="relative flex justify-between items-start w-full max-w-3xl mx-auto px-4">
+                                {/* Background Line */}
+                                <div className={`absolute top-3.5 left-10 right-10 h-1.5 rounded-full ${darkMode ? 'bg-gray-700' : 'bg-gray-200'}`} />
+                                
+                                {/* Active Line */}
+                                <div className="absolute top-3.5 left-10 h-1.5 rounded-full bg-emerald-500 transition-all duration-500" 
+                                  style={{ width: bid.bidStatus === 'WON' || bid.bidStatus === 'LOST' ? 'calc(100% - 5rem)' : bid.uploadedBy ? 'calc(50% - 2.5rem)' : '0%' }} 
+                                />
+
+                                {/* Step 1: Saved */}
+                                <div className="relative flex flex-col items-center gap-2 z-10 w-32">
+                                  <div className="w-8 h-8 rounded-full bg-emerald-500 text-white flex items-center justify-center shadow-md ring-4 ring-white dark:ring-gray-800">
+                                    <Check size={16} strokeWidth={3} />
+                                  </div>
+                                  <div className="text-center">
+                                    <div className="text-xs font-bold text-emerald-600 dark:text-emerald-400">Analysed</div>
+                                    <div className={`text-[10px] font-medium mt-0.5 ${textSecondary}`}>Saved successfully</div>
+                                  </div>
+                                </div>
+                                
+                                {/* Step 2: Assigned */}
+                                <div className="relative flex flex-col items-center gap-2 z-10 w-32">
+                                  <div className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-sm shadow-md ring-4 ring-white dark:ring-gray-800 transition-colors duration-500 ${
+                                    bid.uploadedBy 
+                                      ? 'bg-emerald-500 text-white' 
+                                      : (darkMode ? 'bg-gray-700 text-gray-400' : 'bg-gray-200 text-gray-500')
+                                  }`}>
+                                    {bid.uploadedBy ? <Check size={16} strokeWidth={3} /> : '2'}
+                                  </div>
+                                  <div className="text-center">
+                                    <div className={`text-xs font-bold ${bid.uploadedBy ? 'text-emerald-600 dark:text-emerald-400' : textPrimary}`}>Assigned</div>
+                                    <div className={`text-[10px] font-medium mt-0.5 ${textSecondary}`}>
+                                      {bid.uploadedBy ? `To ${bid.uploadedBy}` : 'Pending assignment'}
+                                    </div>
+                                  </div>
+                                </div>
+
+                                {/* Step 3: Actioned */}
+                                <div className="relative flex flex-col items-center gap-2 z-10 w-32">
+                                  <div className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-sm shadow-md ring-4 ring-white dark:ring-gray-800 transition-colors duration-500 ${
+                                    bid.bidStatus === 'WON' ? 'bg-emerald-500 text-white'
+                                    : bid.bidStatus === 'LOST' ? 'bg-red-500 text-white'
+                                    : (darkMode ? 'bg-gray-700 text-gray-400' : 'bg-gray-200 text-gray-500')
+                                  }`}>
+                                    {bid.bidStatus === 'WON' ? <Check size={16} strokeWidth={3} /> : bid.bidStatus === 'LOST' ? <X size={16} strokeWidth={3} /> : '3'}
+                                  </div>
+                                  <div className="text-center">
+                                    <div className={`text-xs font-bold ${
+                                      bid.bidStatus === 'WON' ? 'text-emerald-600 dark:text-emerald-400'
+                                      : bid.bidStatus === 'LOST' ? 'text-red-600 dark:text-red-400'
+                                      : textPrimary
+                                    }`}>
+                                      {bid.bidStatus === 'WON' ? 'Bid Won' : bid.bidStatus === 'LOST' ? 'Bid Lost' : 'Result'}
+                                    </div>
+                                    <div className={`text-[10px] font-medium mt-0.5 ${textSecondary}`}>
+                                      {bid.bidStatus === 'WON' ? 'Success!' : bid.bidStatus === 'LOST' ? 'Not selected' : 'Awaiting outcome'}
+                                    </div>
+                                  </div>
+                                </div>
                               </div>
                             </div>
 
@@ -665,33 +782,49 @@ export default function SavedBidsTab({
             </table>
           </div>
 
-          {totalPages > 1 && (
+          {filteredBids.length > 0 && (
             <div className={`flex items-center justify-between px-4 py-3 border-t ${darkMode ? 'border-gray-700' : 'border-gray-200'}`}>
-              <div className={`text-sm ${textSecondary}`}>
-                Showing <span className="font-medium text-blue-500">{(currentPage - 1) * pageSize + 1}</span> to{' '}
-                <span className="font-medium text-blue-500">{Math.min(currentPage * pageSize, filteredBids.length)}</span> of{' '}
-                <span className="font-medium text-blue-500">{filteredBids.length}</span> bids
+              <div className={`flex items-center gap-3 text-sm ${textSecondary}`}>
+                <span>
+                  Showing <span className="font-medium text-blue-500">{(currentPage - 1) * pageSize + 1}</span> to{' '}
+                  <span className="font-medium text-blue-500">{Math.min(currentPage * pageSize, filteredBids.length)}</span> of{' '}
+                  <span className="font-medium text-blue-500">{filteredBids.length}</span> bids
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <span>Rows per page:</span>
+                  <select
+                    value={pageSize}
+                    onChange={(e) => setPageSize(Number(e.target.value))}
+                    className={`px-2 py-1 rounded-lg text-sm outline-none border ${
+                      darkMode ? 'bg-gray-800 border-gray-600 text-gray-200' : 'bg-white border-gray-200 text-gray-700'
+                    }`}
+                  >
+                    {[10, 25, 50, 100].map(n => <option key={n} value={n}>{n}</option>)}
+                  </select>
+                </div>
               </div>
-              <div className="flex gap-2">
-                <button
-                  onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
-                  disabled={currentPage === 1}
-                  className={`px-3 py-1.5 rounded-lg text-sm font-medium transition disabled:opacity-50 ${
-                    darkMode ? 'bg-gray-700 text-gray-200 hover:bg-gray-600 disabled:hover:bg-gray-700' : 'bg-gray-200 text-gray-700 hover:bg-gray-300 disabled:hover:bg-gray-200'
-                  }`}
-                >
-                  Previous
-                </button>
-                <button
-                  onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
-                  disabled={currentPage === totalPages}
-                  className={`px-3 py-1.5 rounded-lg text-sm font-medium transition disabled:opacity-50 ${
-                    darkMode ? 'bg-gray-700 text-gray-200 hover:bg-gray-600 disabled:hover:bg-gray-700' : 'bg-gray-200 text-gray-700 hover:bg-gray-300 disabled:hover:bg-gray-200'
-                  }`}
-                >
-                  Next
-                </button>
-              </div>
+              {totalPages > 1 && (
+                <div className="flex gap-2">
+                  <button
+                    onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+                    disabled={currentPage === 1}
+                    className={`px-3 py-1.5 rounded-lg text-sm font-medium transition disabled:opacity-50 ${
+                      darkMode ? 'bg-gray-700 text-gray-200 hover:bg-gray-600 disabled:hover:bg-gray-700' : 'bg-gray-200 text-gray-700 hover:bg-gray-300 disabled:hover:bg-gray-200'
+                    }`}
+                  >
+                    Previous
+                  </button>
+                  <button
+                    onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+                    disabled={currentPage === totalPages}
+                    className={`px-3 py-1.5 rounded-lg text-sm font-medium transition disabled:opacity-50 ${
+                      darkMode ? 'bg-gray-700 text-gray-200 hover:bg-gray-600 disabled:hover:bg-gray-700' : 'bg-gray-200 text-gray-700 hover:bg-gray-300 disabled:hover:bg-gray-200'
+                    }`}
+                  >
+                    Next
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>

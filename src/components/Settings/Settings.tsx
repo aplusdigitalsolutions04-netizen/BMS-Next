@@ -2,13 +2,40 @@
 
 import { useState, useEffect } from 'react';
 import { useApp } from '../../store/AppContext';
-import { Database, Shield, Bell, Palette, Globe, Save } from 'lucide-react';
+import { Database, Shield, Bell, Palette, Globe, Save, HardDrive, SlidersHorizontal } from 'lucide-react';
 import axios from 'axios';
 import { logAudit } from '../../utils/auditLogger';
+import NotificationCenter from '../Notifications/NotificationCenter';
+import GoogleDriveStatus from './GoogleDriveStatus';
+
+const viewToTab = (v: string): 'general' | 'notifications' | 'google-drive' =>
+  v === 'notifications' ? 'notifications' : v === 'google-drive' ? 'google-drive' : 'general';
 
 export default function Settings() {
   const { state, dispatch } = useApp();
   const { darkMode, systemSettings, alertConfig } = state;
+
+  // "Settings" has its own sidebar entry, but Notifications and Google Drive are just tabs
+  // inside it -- same pattern as the Bids page's tabs (see BidManagement.tsx): the tab is
+  // driven by state.currentView so the sidebar highlight and the URL stay in sync with
+  // whichever tab is open, and switching sidebar entries into this page re-syncs the tab.
+  const [activeTab, setActiveTabState] = useState<'general' | 'notifications' | 'google-drive'>(() =>
+    typeof window === 'undefined' ? 'general' : viewToTab(state.currentView)
+  );
+
+  useEffect(() => {
+    if (state.currentView !== 'settings' && state.currentView !== 'notifications' && state.currentView !== 'google-drive') return;
+    setActiveTabState(viewToTab(state.currentView));
+  }, [state.currentView]);
+
+  function setActiveTab(tab: 'general' | 'notifications' | 'google-drive') {
+    setActiveTabState(tab);
+    const view = tab === 'general' ? 'settings' : tab;
+    if (state.currentView !== view) {
+      dispatch({ type: 'SET_VIEW', payload: view as any });
+      window.history.pushState(null, '', `/${view}`);
+    }
+  }
 
   const [form, setForm] = useState(systemSettings || {});
   const [emailTemplate, setEmailTemplate] = useState('');
@@ -154,15 +181,44 @@ export default function Settings() {
           <h2 className={`text-2xl font-bold ${textPrimary}`}>System Settings</h2>
           <p className={`text-sm ${textSecondary}`}>Configure portal settings, security, and preferences</p>
         </div>
-        <button
-          onClick={handleSave}
-          disabled={loading}
-          className={`flex items-center gap-2 px-6 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 text-white font-medium rounded-xl hover:shadow-lg hover:shadow-blue-500/30 transition-all ${loading ? 'opacity-70' : ''}`}
-        >
-          <Save size={18} /> {loading ? 'Saving...' : 'Save Changes'}
-        </button>
+        {activeTab === 'general' && (
+          <button
+            onClick={handleSave}
+            disabled={loading}
+            className={`flex items-center gap-2 px-6 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 text-white font-medium rounded-xl hover:shadow-lg hover:shadow-blue-500/30 transition-all ${loading ? 'opacity-70' : ''}`}
+          >
+            <Save size={18} /> {loading ? 'Saving...' : 'Save Changes'}
+          </button>
+        )}
       </div>
 
+      {/* Tab switcher */}
+      <div className={`flex gap-1 p-1 rounded-xl w-fit ${darkMode ? 'bg-gray-800' : 'bg-gray-100'}`}>
+        {([
+          { key: 'general',       label: 'General',      Icon: SlidersHorizontal },
+          { key: 'notifications', label: 'Notifications', Icon: Bell },
+          { key: 'google-drive',  label: 'Google Drive',  Icon: HardDrive },
+        ] as const).map(({ key, label, Icon }) => (
+          <button
+            key={key}
+            onClick={() => setActiveTab(key)}
+            className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition ${
+              activeTab === key
+                ? 'bg-blue-600 text-white shadow'
+                : darkMode ? 'text-gray-400 hover:text-white' : 'text-gray-600 hover:text-gray-900'
+            }`}
+          >
+            <Icon size={15} />
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {activeTab === 'notifications' && <NotificationCenter />}
+      {activeTab === 'google-drive' && <GoogleDriveStatus />}
+
+      {activeTab === 'general' && (
+      <>
       {message && (
         <div className={`p-4 rounded-xl font-medium ${message.includes('success') ? 'bg-green-50 text-green-700 dark:bg-green-500/10 dark:text-green-400' : 'bg-red-50 text-red-700 dark:bg-red-500/10 dark:text-red-400'}`}>
           {message}
@@ -249,6 +305,8 @@ export default function Settings() {
           </div>
         </div>
       </div>
+      </>
+      )}
     </div>
   );
 }

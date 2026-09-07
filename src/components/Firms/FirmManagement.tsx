@@ -12,6 +12,7 @@ import { Plus, Edit3, Trash2, Power, Eye, Search, Filter, Copy, Check, ChevronRi
 import { logAudit } from '../../utils/auditLogger';
 import toast from 'react-hot-toast';
 import ConfirmModal from '../UI/ConfirmModal';
+import SearchableSelect from '../UI/SearchableSelect';
 import { State, City } from 'country-state-city';
 
 const indianStates = State.getStatesOfCountry('IN');
@@ -379,10 +380,14 @@ export default function FirmManagement() {
               </div>
               <div>
                 <label className={lbl}>State</label>
-                <select className={inp} value={formData.state || ''} onChange={e => setFormData({ ...formData, state: e.target.value, city: '' })}>
-                  <option value="">Select State</option>
-                  {indianStates.map(s => <option key={s.isoCode} value={s.name}>{s.name}</option>)}
-                </select>
+                <SearchableSelect
+                  className={inp}
+                  darkMode={darkMode}
+                  value={formData.state || ''}
+                  onChange={v => setFormData({ ...formData, state: v, city: '' })}
+                  options={indianStates.map(s => ({ value: s.name, label: s.name }))}
+                  placeholder="Search state..."
+                />
               </div>
               <div>
                 <label className={lbl}>City</label>
@@ -390,10 +395,14 @@ export default function FirmManagement() {
                   const stateObj = indianStates.find(s => s.name === formData.state);
                   const cities   = stateObj ? City.getCitiesOfState('IN', stateObj.isoCode) : [];
                   return cities.length > 0 ? (
-                    <select className={inp} value={formData.city || ''} onChange={e => setFormData({ ...formData, city: e.target.value })}>
-                      <option value="">Select City</option>
-                      {cities.map(c => <option key={c.name} value={c.name}>{c.name}</option>)}
-                    </select>
+                    <SearchableSelect
+                      className={inp}
+                      darkMode={darkMode}
+                      value={formData.city || ''}
+                      onChange={v => setFormData({ ...formData, city: v })}
+                      options={cities.map(c => ({ value: c.name, label: c.name }))}
+                      placeholder="Search city..."
+                    />
                   ) : (
                     <input className={inp} value={formData.city || ''} onChange={e => setFormData({ ...formData, city: e.target.value })}
                       placeholder={formData.state ? 'Enter city name' : 'Select state first'} disabled={!formData.state} />

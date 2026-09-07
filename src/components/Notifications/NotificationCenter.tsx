@@ -3,8 +3,9 @@
 import { useApp } from '../../store/AppContext';
 import { Bell, Check, CheckCheck, Info, AlertTriangle, XCircle, CheckCircle, Trash2 } from 'lucide-react';
 import axios from 'axios';
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import ConfirmModal from '../UI/ConfirmModal';
+import Pagination from '../UI/Pagination';
 import toast from 'react-hot-toast';
 
 export default function NotificationCenter() {
@@ -18,6 +19,11 @@ export default function NotificationCenter() {
 
   const unread = notifications.filter(n => !n.isRead);
   const read = notifications.filter(n => n.isRead);
+
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
+  useEffect(() => { setCurrentPage(1); }, [read.length, pageSize]);
+  const paginatedRead = read.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 
   const typeIcon = (type: string) => {
     switch (type) {
@@ -158,7 +164,7 @@ export default function NotificationCenter() {
         <div>
           <h3 className={`text-sm font-semibold uppercase tracking-wider mb-3 ${textSecondary}`}>Read</h3>
           <div className="space-y-2">
-            {read.map((n, idx) => (
+            {paginatedRead.map((n, idx) => (
               <div key={n.id} className={`${cardBg} rounded-2xl border p-4 flex items-start gap-4 opacity-60`}>
                 <span className={`flex-shrink-0 w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold mt-0.5 ${darkMode ? 'bg-gray-700 text-gray-400' : 'bg-gray-100 text-gray-500'}`}>{idx + 1}</span>
                 <div className="flex-shrink-0 mt-0.5">{typeIcon(n.type)}</div>
@@ -175,6 +181,17 @@ export default function NotificationCenter() {
                 </button>
               </div>
             ))}
+          </div>
+          <div className={`${cardBg} rounded-2xl border mt-3`}>
+            <Pagination
+              currentPage={currentPage}
+              setCurrentPage={setCurrentPage}
+              pageSize={pageSize}
+              setPageSize={setPageSize}
+              totalItems={read.length}
+              darkMode={darkMode}
+              itemLabel="read notifications"
+            />
           </div>
         </div>
       )}

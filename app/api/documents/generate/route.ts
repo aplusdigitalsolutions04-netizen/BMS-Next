@@ -1,16 +1,53 @@
 import { NextRequest, NextResponse } from 'next/server'
-import fs from 'fs'
 import path from 'path'
 import { query } from '@/lib/db'
-import { dispatchNotification } from '@/lib/email'
-import { ensureUploadsDir, UPLOADS_DIR, saveUploadedFile } from '@/lib/uploads'
+import { saveUploadedFile, saveBufferAsUpload, readUploadedFileBuffer } from '@/lib/uploads'
 import { marked } from 'marked'
 
-function imgToDataUrl(filePath: string): string {
+// Same PDF-footer-junk filter used at extraction time (app/api/bids/analyze) -- kept here too
+// as a safety net in case a disclaimer line slips through manual edits or the AI formatting
+// step, since only Terms & Conditions content should ever end up in the generated document.
+function isFooterNoiseLine(line: string): boolean {
+  if (!line) return false
+  if (/disclaimer/i.test(line)) return true
+  if (/(system|computer)[\s-]*generated/i.test(line)) return true
+  if (/no\s+signature/i.test(line)) return true
+  if (/page\s*\d+\s*(of|\/)\s*\d+/i.test(line)) return true
+  if (/^generated\s*(on|date|by)\b/i.test(line)) return true
+  if (/^printed\s*(on|by)\b/i.test(line)) return true
+  return false
+}
+
+function stripDisclaimerLines(text: string): string {
+  const lineFiltered = text
+    .split('\n')
+    .filter((line) => !isFooterNoiseLine(line.trim()))
+    .join('\n')
+
+  // Same section-level cutoff as app/api/bids/analyze's extractBuyerAddedTerms -- the
+  // generic "Additional Terms and Conditions" (ATC) / General Terms and Conditions (GTC)
+  // boilerplate that follows the buyer-specific terms in GeM documents must never end up
+  // in a generated document, however termsContent got here (a fresh analysis' buyerTerms
+  // is already cut there, but manually typed/pasted content bypasses that entirely).
+  const endMarkers = [
+    /This Bid is governed by the General Terms and Conditions/i,
+    /In terms of GeM GTC/i,
+    /Additional\s+Terms\s+(?:and|&)\s+Conditions/i,
+  ]
+  let cutIndex: number | undefined
+  for (const em of endMarkers) {
+    const m = lineFiltered.match(em)
+    if (m && m.index !== undefined && (cutIndex === undefined || m.index < cutIndex)) {
+      cutIndex = m.index
+    }
+  }
+  return cutIndex !== undefined ? lineFiltered.slice(0, cutIndex) : lineFiltered
+}
+
+async function imgToDataUrl(filePath: string): Promise<string> {
   try {
-    const absPath = path.join(UPLOADS_DIR, path.basename(filePath))
-    if (!fs.existsSync(absPath)) return ''
-    const buf = fs.readFileSync(absPath)
+    const buf = await readUploadedFileBuffer(path.basename(filePath))
+    if (!buf) return ''
     const ext = path.extname(filePath).toLowerCase().replace('.', '')
     const mime =
       ext === 'png'  ? 'image/png'  :
@@ -62,15 +99,15 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Template not found' }, { status: 404 })
     }
 
-    ensureUploadsDir()
+    const firmName = (firm?.name as string) || (template?.name as string) || 'Company'
 
     let resolvedHeaderPath = (template?.headerFilePath as string) || ''
     if (headerImage && headerImage.size > 0) {
-      const saved = await saveUploadedFile(headerImage, 'header')
+      const saved = await saveUploadedFile(headerImage, 'header', { folder: 'template', companyName: (firm?.name as string) || null })
       resolvedHeaderPath = saved.filePath
     }
 
-    const headerDataUrl = resolvedHeaderPath ? imgToDataUrl(resolvedHeaderPath) : ''
+    const headerDataUrl = resolvedHeaderPath ? await imgToDataUrl(resolvedHeaderPath) : ''
 
     const esc = (s: unknown) =>
       String(s == null ? '' : s)
@@ -81,13 +118,12 @@ export async function POST(req: NextRequest) {
       day: '2-digit', month: 'long', year: 'numeric',
     })
 
-    const firmName      = (firm?.name as string) || (template?.name as string) || 'Company'
     const contactPerson = (firm?.contactPerson as string) || ''
 
     const toName = (buyerName    || '').trim()
     const toAddr = (buyerAddress || '').trim()
 
-    let parsedContent = termsContent || ''
+    let parsedContent = stripDisclaimerLines(termsContent || '')
     if (parsedContent) {
       const parsed = await marked.parse(parsedContent, { breaks: true })
       parsedContent = typeof parsed === 'string' ? parsed : String(parsed)
@@ -299,6 +335,47 @@ export async function POST(req: NextRequest) {
     /* Collect direct children of #src - these are the content blocks */
     var nodes = Array.from(srcEl.children);
 
+    function makeTcWrapBlock(el) {
+      var wrapper = document.createElement('div');
+      wrapper.className = 'tc-wrap';
+      wrapper.style.cssText = 'margin:0;padding:0';
+      wrapper.appendChild(el.cloneNode(true));
+      return wrapper;
+    }
+
+    function measureStandalone(el) {
+      srcEl.appendChild(el);
+      var h = el.getBoundingClientRect().height;
+      srcEl.removeChild(el);
+      return h;
+    }
+
+    /* Any single element that's still taller than a full page (a long list, a table, a
+       group of paragraphs wrapped in a div, nested sub-lists, etc.) gets recursively
+       broken down into its own children -- one level at a time -- until each piece fits,
+       or it has no further children to split by (a genuinely atomic block, left as-is
+       and covered by the overflow-visible safety net below). This replaces the earlier
+       fix that only special-cased <ul>/<ol>, which still lost content whenever clauses
+       were grouped in some other wrapper (nested lists, divs, etc). */
+    var PAGE_BUDGET = 500;
+    function explode(el) {
+      if (measureStandalone(el) <= PAGE_BUDGET) return [el];
+      var children = Array.from(el.children);
+      if (children.length < 2) return [el];
+
+      var startAttr = el.tagName === 'OL' ? el.getAttribute('start') : null;
+      var base = startAttr ? parseInt(startAttr, 10) : 1;
+      var out = [];
+      for (var i = 0; i < children.length; i++) {
+        var wrap = document.createElement(el.tagName);
+        wrap.className = el.className;
+        if (el.tagName === 'OL') wrap.setAttribute('start', String(base + i));
+        wrap.appendChild(children[i].cloneNode(true));
+        out.push.apply(out, explode(wrap));
+      }
+      return out;
+    }
+
     /* For tc-wrap, unwrap to get individual elements for finer distribution */
     var allBlocks = [];
     for (var i = 0; i < nodes.length; i++) {
@@ -306,35 +383,50 @@ export async function POST(req: NextRequest) {
       if (n.className === 'tc-wrap') {
         var kids = Array.from(n.children);
         for (var k = 0; k < kids.length; k++) {
-          /* Preserve tc-wrap class on a wrapper so styles apply */
-          var wrapper = document.createElement('div');
-          wrapper.className = 'tc-wrap';
-          wrapper.style.cssText = 'margin:0;padding:0';
-          wrapper.appendChild(kids[k].cloneNode(true));
-          allBlocks.push(wrapper);
+          var pieces = explode(kids[k]);
+          for (var p = 0; p < pieces.length; p++) {
+            allBlocks.push(makeTcWrapBlock(pieces[p]));
+          }
         }
       } else {
         allBlocks.push(n.cloneNode(true));
       }
     }
 
+    /* Measure each block's natural height inside #src's own unconstrained, off-screen
+       context BEFORE deciding which page it lands on. Relying on cur.body.scrollHeight
+       while cur.body sits inside an overflow:hidden flex column (as before) is not
+       reliable across browsers -- some report the clipped/flexed height instead of the
+       true content height, so pages never fill up and everything lands on page 1. */
+    var heights = allBlocks.map(function (b) {
+      srcEl.appendChild(b);
+      var h = b.getBoundingClientRect().height;
+      srcEl.removeChild(b);
+      return h;
+    });
+
     var cur = newPage();
+    var used = 0;
 
     for (var j = 0; j < allBlocks.length; j++) {
       var clone = allBlocks[j];
+      var h = heights[j];
+
+      if (used > 0 && used + h > cur.max) {
+        cur = newPage();
+        used = 0;
+      }
+
       cur.body.appendChild(clone);
+      used += h;
 
-      if (cur.body.scrollHeight > cur.max) {
-        cur.body.removeChild(clone);
-
-        if (cur.body.children.length === 0) {
-          /* Block itself is bigger than a page — add it anyway to avoid infinite loop */
-          cur.body.appendChild(clone);
-          cur = newPage();
-        } else {
-          cur = newPage();
-          cur.body.appendChild(clone);
-        }
+      /* Safety net: a single block taller than a whole page (e.g. a large table, or a
+         list/paragraph that still wasn't split finely enough) must never be silently
+         clipped away by this page's overflow:hidden. Letting it spill past the visual
+         page boundary looks imperfect but guarantees no content is ever lost. */
+      if (h > cur.max) {
+        cur.body.style.overflow = 'visible';
+        if (cur.body.parentElement) cur.body.parentElement.style.overflow = 'visible';
       }
     }
 
@@ -346,10 +438,10 @@ export async function POST(req: NextRequest) {
 </html>`
 
     const uniqueFilename = `generated_${Date.now()}.html`
-    const writePath = path.join(UPLOADS_DIR, uniqueFilename)
-    fs.writeFileSync(writePath, fullHtml)
+    const htmlBuffer = Buffer.from(fullHtml, 'utf8')
+    await saveBufferAsUpload(htmlBuffer, uniqueFilename, 'text/html', 'generatedDoc', (firm?.name as string) || null)
 
-    const fileSize = Buffer.byteLength(fullHtml, 'utf8')
+    const fileSize = htmlBuffer.byteLength
     const filePath = `/uploads/${uniqueFilename}`
 
     const docId = crypto.randomUUID()
@@ -369,8 +461,7 @@ export async function POST(req: NextRequest) {
         `INSERT INTO notification (id, title, message, type, isRead, createdOn) VALUES (?, ?, ?, ?, 0, NOW())`,
         [crypto.randomUUID(), 'Document Generated', `Document '${title}' has been generated successfully.`, 'success']
       ).catch((err) => console.error('Notification insert failed:', err))
-      dispatchNotification('Document Generated', `Document '${title}' has been generated.`, uploadedBy)
-        .catch((err) => console.error('Email dispatch failed:', err))
+      // No email is sent for generated documents.
     }
 
     const [docRow] = await query<Record<string, unknown>>(

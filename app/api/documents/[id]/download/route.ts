@@ -1,9 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
-import fs from 'fs'
 import path from 'path'
 import { query } from '@/lib/db'
-
-const UPLOADS_DIR = path.resolve(process.cwd(), 'uploads')
+import { readUploadedFileBuffer } from '@/lib/uploads'
 
 export async function GET(
   _req: NextRequest,
@@ -18,16 +16,12 @@ export async function GET(
     const docMeta = rows[0]
     if (!docMeta?.filePath) return new NextResponse('No file attached', { status: 404 })
 
-    const fullPath = path.resolve(process.cwd(), docMeta.filePath as string)
-    if (!fullPath.startsWith(UPLOADS_DIR + path.sep)) {
-      return new NextResponse('Forbidden', { status: 403 })
-    }
-    if (!fs.existsSync(fullPath)) return new NextResponse('File not found', { status: 404 })
+    const file = await readUploadedFileBuffer(path.basename(docMeta.filePath as string))
+    if (!file) return new NextResponse('File not found', { status: 404 })
 
-    const file = fs.readFileSync(fullPath)
     const fileName = (docMeta.fileName as string) || 'download'
 
-    return new NextResponse(file, {
+    return new NextResponse(new Uint8Array(file), {
       headers: {
         'Content-Disposition': `attachment; filename="${fileName}"`,
         'Content-Type': (docMeta.fileType as string) || 'application/octet-stream',

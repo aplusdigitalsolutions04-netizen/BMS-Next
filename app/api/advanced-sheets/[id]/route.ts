@@ -7,7 +7,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   try {
     const { id } = await params
     const [sheet] = await query<Record<string, unknown>>(
-      `SELECT id, name, createdBy, createdOn, updatedOn FROM advanced_sheet WHERE id = ? AND isDeleted = 0`,
+      `SELECT id, name, createdBy, createdOn, updatedOn, shareToken, shareMode FROM advanced_sheet WHERE id = ? AND isDeleted = 0`,
       [id]
     )
     if (!sheet) {
@@ -63,10 +63,33 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     const { id } = await params
     const body = await req.json()
 
+    if (Array.isArray(body.data) && body.data.length === 0) {
+      // A genuinely empty payload here almost always means a transient/incomplete client
+      // state (e.g. FortuneSheet firing onChange mid-transition) rather than the user
+      // actually deleting every sheet -- saving it would wipe the whole workbook's tabs
+      // and cells with no way back. Treat it as a no-op instead of destructive data loss.
+      return NextResponse.json({ success: true, skipped: 'empty-data-ignored' })
+    }
+
+    if (Array.isArray(body.data) && body.data.length > 0) {
+      // Guard against a save silently wiping tabs that existed a moment ago: if the
+      // workbook currently has more tabs than this payload is about to write, refuse the
+      // save rather than risk losing whole sheets to a client-side glitch (e.g. FortuneSheet
+      // briefly reporting only the active tab instead of the full multi-tab state).
+      const [{ tabCount }] = await query<{ tabCount: number }>(
+        `SELECT COUNT(DISTINCT sheet_index) AS tabCount FROM advanced_sheet_tabs WHERE workbook_id = ?`,
+        [id]
+      )
+      if (tabCount > body.data.length) {
+        console.error(`advanced-sheets save refused: workbook ${id} has ${tabCount} tabs, payload only has ${body.data.length}`)
+        return NextResponse.json({ error: 'Save rejected: fewer sheets than currently saved -- refresh and try again' }, { status: 409 })
+      }
+    }
+
     if (body.data) {
       const tabsData: any[] = [];
       const cellsData: any[] = [];
-      
+
       for (const sheet of body.data) {
         const { celldata, name: tabName, index, ...rest } = sheet;
         const sheetIndex = index || 'sheet_01';
@@ -95,10 +118,15 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
       }
 
       await withTransaction(async (exec) => {
-        await exec(
-          `UPDATE advanced_sheet SET name = ? WHERE id = ?`,
-          [String(body.name).trim(), id]
-        )
+        // Only touch the name if a real one was sent -- String(undefined) is the literal
+        // text "undefined", which would silently overwrite the workbook's name whenever a
+        // caller saves without one.
+        if (body.name != null && String(body.name).trim()) {
+          await exec(
+            `UPDATE advanced_sheet SET name = ? WHERE id = ?`,
+            [String(body.name).trim(), id]
+          )
+        }
 
         await exec(`DELETE FROM advanced_sheet_tabs WHERE workbook_id = ?`, [id]);
         await exec(`DELETE FROM advanced_sheet_cells WHERE workbook_id = ?`, [id]);
@@ -121,6 +149,19 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
           );
         }
       });
+    } else if (body.shareMode !== undefined) {
+      const mode = body.shareMode;
+      // Check if we need to generate a token
+      const [sheet] = await query<{ shareToken: string | null }>(`SELECT shareToken FROM advanced_sheet WHERE id = ?`, [id]);
+      let token = sheet?.shareToken;
+      if (!token && (mode === 'VIEW' || mode === 'EDIT')) {
+        token = crypto.randomUUID();
+      }
+      await query(
+        `UPDATE advanced_sheet SET shareMode = ?, shareToken = ? WHERE id = ?`,
+        [mode, token, id]
+      );
+      return NextResponse.json({ success: true, shareToken: token });
     } else if (body.name) {
        await query(
         `UPDATE advanced_sheet SET name = ? WHERE id = ?`,

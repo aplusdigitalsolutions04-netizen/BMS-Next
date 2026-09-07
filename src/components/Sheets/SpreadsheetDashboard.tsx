@@ -6,6 +6,7 @@ import { Table2, Plus, Trash2, Loader2 } from 'lucide-react';
 import { useApp } from '../../store/AppContext';
 import toast from 'react-hot-toast';
 import ConfirmModal from '../UI/ConfirmModal';
+import Pagination from '../UI/Pagination';
 import AdvancedSpreadsheet from './AdvancedSpreadsheet';
 
 interface SheetSummary {
@@ -36,25 +37,38 @@ export default function SpreadsheetDashboard() {
   
   const [sheetToDelete, setSheetToDelete] = useState<SheetSummary | null>(null);
 
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(12);
+  useEffect(() => { setCurrentPage(1); }, [sheets.length, pageSize]);
+  const paginatedSheets = sheets.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+
   const cardBg = darkMode ? 'bg-gray-800 border-gray-700' : 'bg-white border-gray-200';
   const textPrimary = darkMode ? 'text-white' : 'text-gray-900';
   const textSecondary = darkMode ? 'text-gray-400' : 'text-gray-500';
 
-  useEffect(() => { 
+  useEffect(() => {
     if (!activeSheetId) {
-      fetchSheets(); 
+      fetchSheets();
     }
   }, [activeSheetId]);
 
-  async function fetchSheets() {
-    setLoading(true);
+  // Background auto-refresh every 5s (only on the workbook list, not while a sheet is open
+  // for editing) so a workbook created/renamed by another user shows up without a reload.
+  useEffect(() => {
+    if (activeSheetId) return;
+    const id = setInterval(() => fetchSheets(true), 5000);
+    return () => clearInterval(id);
+  }, [activeSheetId]);
+
+  async function fetchSheets(isPoll = false) {
+    if (!isPoll) setLoading(true);
     try {
       const res = await axios.get('/api/advanced-sheets');
       setSheets(res.data);
     } catch {
-      toast.error('Failed to load workbooks');
+      if (!isPoll) toast.error('Failed to load workbooks');
     } finally {
-      setLoading(false);
+      if (!isPoll) setLoading(false);
     }
   }
 
@@ -122,7 +136,7 @@ export default function SpreadsheetDashboard() {
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {sheets.map(s => (
+          {paginatedSheets.map(s => (
             <div
               key={s.id}
               onClick={() => setActiveSheetId(s.id)}
@@ -147,6 +161,21 @@ export default function SpreadsheetDashboard() {
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {!loading && sheets.length > 0 && (
+        <div className={`${cardBg} rounded-2xl border`}>
+          <Pagination
+            currentPage={currentPage}
+            setCurrentPage={setCurrentPage}
+            pageSize={pageSize}
+            setPageSize={setPageSize}
+            totalItems={sheets.length}
+            darkMode={darkMode}
+            itemLabel="workbooks"
+            pageSizeOptions={[12, 24, 48, 96]}
+          />
         </div>
       )}
 

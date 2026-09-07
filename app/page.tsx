@@ -13,7 +13,6 @@ import AuditTrail from '@/src/components/Audit/AuditTrail'
 import Reports from '@/src/components/Reports/Reports'
 import UserManagement from '@/src/components/Users/UserManagement'
 import RoleManagement from '@/src/components/Roles/RoleManagement'
-import NotificationCenter from '@/src/components/Notifications/NotificationCenter'
 import Settings from '@/src/components/Settings/Settings'
 import Profile from '@/src/components/Users/Profile'
 import BidManagement from '@/src/components/Bids/BidManagement'
@@ -198,6 +197,11 @@ function LoginScreen() {
                   >
                     Forgot Password?
                   </button>
+                  <p className="text-[11px] text-slate-400 pt-1">
+                    <a href="/privacy-policy" className="hover:text-slate-600 underline">Privacy Policy</a>
+                    <span className="mx-2">·</span>
+                    <a href="/terms-of-service" className="hover:text-slate-600 underline">Terms of Service</a>
+                  </p>
                 </div>
               </div>
             </div>
@@ -217,9 +221,9 @@ function LoginScreen() {
 }
 
 const VALID_VIEWS = [
-  'dashboard', 'firms', 'documents', 'bids', 'templates', 'sheets', 'direct-link',
+  'dashboard', 'firms', 'documents', 'bids', 'saved-bids', 'bid-docs', 'templates', 'sheets', 'direct-link',
   'search', 'expiry', 'categories', 'departments', 'tags', 'statuses', 'firm-types', 'bid-categories', 'item-categories', 'clients',
-  'users', 'roles', 'approvals', 'audit', 'reports', 'notifications', 'settings', 'profile',
+  'users', 'roles', 'approvals', 'audit', 'reports', 'notifications', 'settings', 'profile', 'google-drive',
 ]
 
 function AppContent() {
@@ -448,12 +452,14 @@ function AppContent() {
       case 'approvals':
         return <ApprovalsManagement />
       case 'notifications':
-        return <NotificationCenter />
       case 'settings':
+      case 'google-drive':
         return <Settings />
       case 'profile':
         return <Profile />
       case 'bids':
+      case 'saved-bids':
+      case 'bid-docs':
         return <BidManagement />
       case 'templates':
         return <TemplateManagement />

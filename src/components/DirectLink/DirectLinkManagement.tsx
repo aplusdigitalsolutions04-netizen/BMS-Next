@@ -3,12 +3,14 @@
 import { useEffect, useState } from 'react';
 import axios from 'axios';
 import {
-  Link2, Plus, Trash2, Pencil, Loader2, ExternalLink, Tag, Check, Filter, X,
+  Link2, Plus, Trash2, Pencil, Loader2, ExternalLink, Tag, Check, Filter, X, Download,
 } from 'lucide-react';
+import * as XLSX from 'xlsx';
 import { useApp } from '../../store/AppContext';
 import toast from 'react-hot-toast';
 import Modal from '../UI/Modal';
 import ConfirmModal from '../UI/ConfirmModal';
+import Pagination from '../UI/Pagination';
 import { State } from 'country-state-city';
 
 const indianStates = State.getStatesOfCountry('IN');
@@ -114,10 +116,6 @@ export default function DirectLinkManagement() {
   const [newClientName, setNewClientName] = useState('');
   const [savingClient, setSavingClient] = useState(false);
 
-  const [showNewLocation, setShowNewLocation] = useState(false);
-  const [newLocationName, setNewLocationName] = useState('');
-  const [savingLocation, setSavingLocation] = useState(false);
-
   const [locationTextInput, setLocationTextInput] = useState('');
   const [addingLocationInline, setAddingLocationInline] = useState(false);
 
@@ -129,6 +127,9 @@ export default function DirectLinkManagement() {
   const [filterDateFrom, setFilterDateFrom] = useState('');
   const [filterDateTo, setFilterDateTo] = useState('');
 
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
+
   const cardBg = darkMode ? 'bg-gray-800 border-gray-700' : 'bg-white border-gray-200';
   const textPrimary = darkMode ? 'text-white' : 'text-gray-900';
   const textSecondary = darkMode ? 'text-gray-400' : 'text-gray-500';
@@ -139,15 +140,24 @@ export default function DirectLinkManagement() {
 
   useEffect(() => { fetchEntries(); fetchCategories(); fetchClients(); fetchLocations(); }, []);
 
-  async function fetchEntries() {
-    setLoading(true);
+  // Background auto-refresh every 5s so an entry added/edited by another user shows up
+  // here without a manual reload -- silent (isPoll) so it never flashes the loading state.
+  useEffect(() => {
+    const id = setInterval(() => fetchEntries(true), 5000);
+    return () => clearInterval(id);
+  }, []);
+
+  useEffect(() => { setCurrentPage(1); }, [filterCategory, filterClient, filterLocation, filterDateFrom, filterDateTo, pageSize]);
+
+  async function fetchEntries(isPoll = false) {
+    if (!isPoll) setLoading(true);
     try {
       const res = await axios.get('/api/direct-links');
       setEntries(res.data);
     } catch {
-      toast.error('Failed to load entries');
+      if (!isPoll) toast.error('Failed to load entries');
     } finally {
-      setLoading(false);
+      if (!isPoll) setLoading(false);
     }
   }
 
@@ -341,24 +351,6 @@ export default function DirectLinkManagement() {
     }
   }
 
-  async function handleAddLocation() {
-    if (!newLocationName.trim()) { toast.error('Enter a location name'); return; }
-    setSavingLocation(true);
-    try {
-      const code = newLocationName.trim().toUpperCase().replace(/\s+/g, '_');
-      await axios.post('/api/master/LOCATION', { code, value: newLocationName.trim() });
-      toast.success('Location added');
-      setNewLocationName('');
-      setShowNewLocation(false);
-      await fetchLocations();
-      setForm(f => ({ ...f, taggedLocations: [...f.taggedLocations, code] }));
-    } catch {
-      toast.error('Failed to add location (it may already exist)');
-    } finally {
-      setSavingLocation(false);
-    }
-  }
-
   // Adds a location by its display name -- if it already exists in the LOCATION master,
   // just selects it; otherwise creates it first (same as the "+Add" modal) then selects it.
   // Used by both the inline "write" input and the "select state" dropdown.
@@ -392,6 +384,17 @@ export default function DirectLinkManagement() {
     }));
   }
 
+  async function deleteLocation(code: string) {
+    try {
+      await axios.delete(`/api/master/LOCATION/${code}`);
+      setLocations(prev => prev.filter(l => l.code !== code));
+      setForm(f => ({ ...f, taggedLocations: f.taggedLocations.filter(c => c !== code) }));
+      toast.success('Location removed');
+    } catch {
+      toast.error('Failed to remove location');
+    }
+  }
+
   const categoryName = (code: string | null) => categories.find(c => c.code === code)?.value || '--';
   const clientName = (code: string | null) => clients.find(c => c.code === code)?.value || '--';
   const firmName = (id: string | null) => firms.find(f => f.id === id)?.name || '--';
@@ -404,6 +407,39 @@ export default function DirectLinkManagement() {
     if (filterDateTo && entry.entryDate.slice(0, 10) > filterDateTo) return false;
     return true;
   });
+
+  const paginatedEntries = filteredEntries.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+
+  function exportToExcel() {
+    if (filteredEntries.length === 0) { toast.error('No entries to export'); return; }
+
+    const rows = filteredEntries.map(entry => ({
+      'Entry Date': entry.entryDate ? entry.entryDate.slice(0, 10) : '',
+      'Product Name': entry.productName,
+      'Link': entry.link || '',
+      'Catalog ID': entry.catalogId || '',
+      'Category': categories.find(c => c.code === entry.itemCategoryCode)?.value || '',
+      'Max Available Qty': entry.maxAvailableQty ?? '',
+      'Min Consignee Qty': entry.minConsigneeQty ?? '',
+      'MRP': entry.mrp ?? '',
+      'Offer Price': entry.offerPrice ?? '',
+      'Firm': entry.firm || '',
+      'Seller Location': entry.sellerLocation || '',
+      'Tagged Locations': parseTaggedLocations(entry.taggedLocations)
+        .map(code => locations.find(l => l.code === code)?.value || code)
+        .join(', '),
+      'Client': entry.client || '',
+      'Carting Status': entry.cartingStatus ? 'Yes' : 'No',
+      'Carting Date': entry.cartingDate ? entry.cartingDate.slice(0, 10) : '',
+      'Order Status': entry.orderStatus || '',
+      'Created By': entry.createdBy || '',
+    }));
+
+    const worksheet = XLSX.utils.json_to_sheet(rows);
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, 'Direct Link');
+    XLSX.writeFile(workbook, `direct-link-entries-${todayStr()}.xlsx`);
+  }
 
   const hasActiveFilters = !!(filterCategory || filterClient || filterLocation || filterDateFrom || filterDateTo);
   function clearFilters() {
@@ -418,15 +454,30 @@ export default function DirectLinkManagement() {
     <div className="space-y-5">
       <div className="flex items-center justify-between">
         <div>
-          <h2 className={`text-2xl font-bold ${textPrimary}`}>Direct Link</h2>
+          <h2 className={`text-2xl font-bold ${textPrimary} flex items-center gap-2.5`}>
+            Direct Link
+            <span className={`text-xs font-semibold px-2.5 py-1 rounded-full ${darkMode ? 'bg-blue-900/40 text-blue-400' : 'bg-blue-50 text-blue-600'}`}>
+              {filteredEntries.length} {hasActiveFilters ? `of ${entries.length}` : ''}
+            </span>
+          </h2>
           <p className={`text-sm ${textSecondary}`}>Track product listings with pricing and availability</p>
         </div>
-        <button
-          onClick={openCreate}
-          className="flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-xl text-sm font-medium hover:shadow-lg hover:shadow-blue-500/25 transition"
-        >
-          <Plus size={17} /> New Entry
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={exportToExcel}
+            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium border transition ${
+              darkMode ? 'border-gray-600 text-gray-300 hover:bg-gray-700' : 'border-gray-200 text-gray-600 hover:bg-gray-50'
+            }`}
+          >
+            <Download size={17} /> Export to Excel
+          </button>
+          <button
+            onClick={openCreate}
+            className="flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-xl text-sm font-medium hover:shadow-lg hover:shadow-blue-500/25 transition"
+          >
+            <Plus size={17} /> New Entry
+          </button>
+        </div>
       </div>
 
       {!loading && entries.length > 0 && (
@@ -495,14 +546,15 @@ export default function DirectLinkManagement() {
           <table className="w-full text-sm">
             <thead>
               <tr className={darkMode ? 'bg-gray-900/50' : 'bg-gray-100'}>
-                {['Date', 'Product', 'Catalog ID', 'Category', 'Firm', 'Client', 'Seller Location', 'Tagged Locations', 'MRP', 'Offer Price', 'Max Qty', 'Min Qty', 'Carting', 'Carting Date', 'Order Status', ''].map(h => (
+                {['#', 'Date', 'Product', 'Catalog ID', 'Category', 'Firm', 'Client', 'Seller Location', 'Tagged Locations', 'MRP', 'Offer Price', 'Max Qty', 'Min Qty', 'Carting', 'Carting Date', 'Order Status', ''].map(h => (
                   <th key={h} className={`text-left px-4 py-3 text-xs font-bold uppercase tracking-wide ${textSecondary}`}>{h}</th>
                 ))}
               </tr>
             </thead>
             <tbody>
-              {filteredEntries.map(entry => (
+              {paginatedEntries.map((entry, idx) => (
                 <tr key={entry.id} className={`border-t ${darkMode ? 'border-gray-700 hover:bg-gray-700/30' : 'border-gray-100 hover:bg-blue-50/40'}`}>
+                  <td className={`px-4 py-3 font-medium ${textSecondary}`}>{(currentPage - 1) * pageSize + idx + 1}</td>
                   <td className={`px-4 py-3 whitespace-nowrap ${textSecondary}`}>{formatDate(entry.entryDate)}</td>
                   <td className={`px-4 py-3 font-semibold ${textPrimary}`}>
                     <div className="flex items-center gap-1.5">
@@ -583,6 +635,15 @@ export default function DirectLinkManagement() {
               ))}
             </tbody>
           </table>
+          <Pagination
+            currentPage={currentPage}
+            setCurrentPage={setCurrentPage}
+            pageSize={pageSize}
+            setPageSize={setPageSize}
+            totalItems={filteredEntries.length}
+            darkMode={darkMode}
+            itemLabel="entries"
+          />
         </div>
       )}
 
@@ -689,28 +750,33 @@ export default function DirectLinkManagement() {
                 {locations.map(l => {
                   const selected = form.taggedLocations.includes(l.code);
                   return (
-                    <button
-                      type="button"
+                    <span
                       key={l.code}
-                      onClick={() => toggleTaggedLocation(l.code)}
-                      className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition flex-shrink-0 ${
+                      className={`inline-flex items-center gap-1.5 pl-3 pr-1.5 py-1.5 rounded-full text-xs font-semibold border transition flex-shrink-0 ${
                         selected
                           ? 'bg-blue-600 border-blue-600 text-white'
-                          : (darkMode ? 'border-gray-600 text-gray-300 hover:bg-gray-700' : 'border-gray-200 text-gray-600 hover:bg-gray-50')
+                          : (darkMode ? 'border-gray-600 text-gray-300' : 'border-gray-200 text-gray-600')
                       }`}
                     >
-                      {selected && <Check size={11} className="inline mr-1 -mt-0.5" />}
-                      {l.value}
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => toggleTaggedLocation(l.code)}
+                        className={`flex items-center gap-1 ${!selected && (darkMode ? 'hover:text-white' : 'hover:text-gray-900')}`}
+                      >
+                        {selected && <Check size={11} className="-mt-0.5" />}
+                        {l.value}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => deleteLocation(l.code)}
+                        title="Remove this location permanently"
+                        className={`rounded-full p-0.5 ${selected ? 'hover:bg-blue-700' : (darkMode ? 'hover:bg-gray-700' : 'hover:bg-gray-200')}`}
+                      >
+                        <X size={11} />
+                      </button>
+                    </span>
                   );
                 })}
-                <button
-                  type="button"
-                  onClick={() => setShowNewLocation(true)}
-                  className={`flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-semibold border transition flex-shrink-0 ${darkMode ? 'border-gray-600 text-gray-300 hover:bg-gray-700' : 'border-gray-200 text-gray-600 hover:bg-gray-50'}`}
-                >
-                  <Plus size={12} /> Add
-                </button>
               </div>
             </div>
 
@@ -801,36 +867,6 @@ export default function DirectLinkManagement() {
             className="flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm font-semibold text-white bg-gradient-to-r from-blue-600 to-indigo-600 hover:shadow-lg transition disabled:opacity-50">
             {savingClient ? <Loader2 size={15} className="animate-spin" /> : <Plus size={15} />}
             {savingClient ? 'Adding...' : 'Add Client'}
-          </button>
-        </div>
-      </Modal>
-
-      {/* Quick add-location modal */}
-      <Modal isOpen={showNewLocation} onClose={() => !savingLocation && setShowNewLocation(false)} title="New Location" size="sm">
-        <div className="flex items-center gap-2 mb-4">
-          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center text-white flex-shrink-0">
-            <Tag size={18} />
-          </div>
-          <p className={`text-sm ${textSecondary}`}>Add a new location tag without leaving the form</p>
-        </div>
-        <label className={labelClass}>Location Name</label>
-        <input
-          autoFocus
-          value={newLocationName}
-          onChange={e => setNewLocationName(e.target.value)}
-          onKeyDown={e => e.key === 'Enter' && handleAddLocation()}
-          placeholder="e.g. Delhi"
-          className={`${inputClass} mb-5`}
-        />
-        <div className="flex gap-3">
-          <button onClick={() => setShowNewLocation(false)} disabled={savingLocation}
-            className={`flex-1 py-2.5 rounded-xl text-sm font-medium border transition ${darkMode ? 'border-gray-600 text-gray-300 hover:bg-gray-700' : 'border-gray-200 text-gray-600 hover:bg-gray-50'}`}>
-            Cancel
-          </button>
-          <button onClick={handleAddLocation} disabled={savingLocation}
-            className="flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm font-semibold text-white bg-gradient-to-r from-blue-600 to-indigo-600 hover:shadow-lg transition disabled:opacity-50">
-            {savingLocation ? <Loader2 size={15} className="animate-spin" /> : <Plus size={15} />}
-            {savingLocation ? 'Adding...' : 'Add Location'}
           </button>
         </div>
       </Modal>

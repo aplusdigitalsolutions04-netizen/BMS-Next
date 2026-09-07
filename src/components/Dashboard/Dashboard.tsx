@@ -94,7 +94,7 @@ interface SavedBid {
 //  Main Dashboard 
 export default function Dashboard() {
   const { state, dispatch } = useApp();
-  const { darkMode, firms, documents, expiryAlerts, auditLogs, categories } = state;
+  const { darkMode, firms, documents, expiryAlerts, auditLogs } = state;
 
   // Navigate helper — updates both state and URL
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -193,16 +193,6 @@ export default function Dashboard() {
     [activeFirms, documents]
   );
 
-  const categoryDistribution = useMemo(() =>
-    categories.slice(0, 7).map(c => ({
-      name: c.name,
-      value: filteredDocs.filter(d => d.categoryId === c.id).length,
-    })).filter(c => c.value > 0),
-    [categories, filteredDocs]
-  );
-
-  const COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#06b6d4'];
-
   const statusDistribution = useMemo(() => [
     { name: 'Active', value: filteredDocs.filter(d => d.statusId === 'ACTIVE').length, color: '#10b981' },
     { name: 'Expired', value: filteredDocs.filter(d => d.statusId === 'EXPIRED').length, color: '#ef4444' },
@@ -280,7 +270,7 @@ export default function Dashboard() {
       icon: <Sparkles size={24} />,
       color: 'from-violet-500 to-purple-600',
       change: 'AI analysed tenders',
-      onClick: () => navigate('bids'),
+      onClick: () => navigate('saved-bids'),
     },
     {
       label: 'Audit Events',
@@ -624,7 +614,7 @@ export default function Dashboard() {
               <h3 className={`text-lg font-semibold ${textPrimary}`}>Recent Bids</h3>
             </div>
             <button
-              onClick={() => navigate('bids')}
+              onClick={() => navigate('saved-bids')}
               className="text-sm text-blue-500 hover:text-blue-600 flex items-center gap-1"
             >
               View all <ArrowRight size={14} />
@@ -647,7 +637,7 @@ export default function Dashboard() {
               {savedBids.slice(0, 5).map(bid => (
                 <div
                   key={bid.id}
-                  onClick={() => navigate('bids')}
+                  onClick={() => navigate('saved-bids')}
                   className={`flex items-start gap-3 p-3 rounded-xl cursor-pointer transition ${
                     darkMode ? 'bg-gray-700/50 hover:bg-gray-700' : 'bg-gray-50 hover:bg-gray-100'
                   }`}
@@ -676,33 +666,6 @@ export default function Dashboard() {
         </div>
       </div>
 
-      {/*  Category Distribution  */}
-      <div className={`${cardBg} rounded-2xl border p-6`}>
-        <h3 className={`text-lg font-semibold ${textPrimary} mb-4`}>Documents by Category</h3>
-        {categoryDistribution.length === 0 ? (
-          <div className={`h-48 flex items-center justify-center ${textSecondary} text-sm`}>No category data available</div>
-        ) : (
-          <ResponsiveContainer width="100%" height={260}>
-            <BarChart data={categoryDistribution} layout="vertical">
-              <CartesianGrid strokeDasharray="3 3" stroke={darkMode ? '#374151' : '#f3f4f6'} />
-              <XAxis type="number" tick={{ fill: darkMode ? '#9ca3af' : '#6b7280', fontSize: 12 }} allowDecimals={false} />
-              <YAxis dataKey="name" type="category" tick={{ fill: darkMode ? '#9ca3af' : '#6b7280', fontSize: 12 }} width={120} />
-              <Tooltip
-                contentStyle={{
-                  backgroundColor: darkMode ? '#1f2937' : '#fff',
-                  border: `1px solid ${darkMode ? '#374151' : '#e5e7eb'}`,
-                  borderRadius: '12px',
-                }}
-              />
-              <Bar dataKey="value" radius={[0, 8, 8, 0]}>
-                {categoryDistribution.map((_, index) => (
-                  <Cell key={index} fill={COLORS[index % COLORS.length]} />
-                ))}
-              </Bar>
-            </BarChart>
-          </ResponsiveContainer>
-        )}
-      </div>
     </div>
   );
 }

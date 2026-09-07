@@ -1,6 +1,6 @@
 'use client'
 
-import React, { createContext, useContext, useReducer, useEffect, useRef, type ReactNode } from 'react';
+import React, { createContext, useContext, useReducer, useEffect, useRef, useCallback, type ReactNode } from 'react';
 import axios from 'axios';
 import type {
   Firm, DocumentCategory, Department, DocumentStatus, Tag,
@@ -421,7 +421,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const parsedUser = JSON.parse(savedUser);
         if (!parsedUser.roleId && parsedUser.roleCode) parsedUser.roleId = parsedUser.roleCode;
         // Read URL view on restore so the correct page renders immediately (no flicker)
-        const VALID_VIEWS = ['dashboard','firms','documents','bids','templates','sheets','direct-link','search','expiry','categories','departments','tags','statuses','firm-types','bid-categories','item-categories','clients','users','roles','approvals','audit','reports','notifications','settings','profile']
+        const VALID_VIEWS = ['dashboard','firms','documents','bids','saved-bids','bid-docs','templates','sheets','direct-link','search','expiry','categories','departments','tags','statuses','firm-types','bid-categories','item-categories','clients','users','roles','approvals','audit','reports','notifications','settings','profile','google-drive']
         const urlView = window.location.pathname.replace(/^\//, '').split('/')[0]
         const initialView = VALID_VIEWS.includes(urlView) ? urlView as ViewMode : undefined
         dispatch({ type: 'RESTORE_SESSION', payload: { user: parsedUser, darkMode: savedDarkMode, initialView } });
@@ -480,10 +480,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   }, [state.expiryAlerts]);
 
-  useEffect(() => {
-    if (!state.isAuthenticated) return;
-    const fetchData = async () => {
-      dispatch({ type: 'SET_DATA_LOADING', payload: true });
+  // `isPoll` is true for the background auto-refresh (see the effect below) so it never
+  // toggles the full-screen loading state -- only the very first, initial load does that.
+  const fetchData = useCallback(async (isPoll = false) => {
+      if (!isPoll) dispatch({ type: 'SET_DATA_LOADING', payload: true });
       try {
         const [firmsRes, masterRes, docsRes, usersRes, notifRes, auditRes, templatesRes] = await Promise.all([
           axios.get('/api/firms').catch(() => ({ data: [] })),
@@ -670,11 +670,23 @@ export function AppProvider({ children }: { children: ReactNode }) {
       } catch (error) {
         console.error('Error fetching data from backend:', error);
       } finally {
-        dispatch({ type: 'SET_DATA_LOADING', payload: false });
+        if (!isPoll) dispatch({ type: 'SET_DATA_LOADING', payload: false });
       }
-    };
+  }, [state.isAuthenticated, state.currentUser]);
+
+  useEffect(() => {
+    if (!state.isAuthenticated) return;
     fetchData();
-  }, [state.isAuthenticated]);
+  }, [state.isAuthenticated, fetchData]);
+
+  // Background auto-refresh: so one user's upload/edit/delete shows up for everyone else
+  // without a manual page reload -- see also the per-module polling in BidManagement,
+  // DirectLinkManagement, and SpreadsheetDashboard for data this bootstrap doesn't cover.
+  useEffect(() => {
+    if (!state.isAuthenticated) return;
+    const id = setInterval(() => fetchData(true), 5000);
+    return () => clearInterval(id);
+  }, [state.isAuthenticated, fetchData]);
 
   return (
     <AppContext.Provider value={{ state, dispatch }}>

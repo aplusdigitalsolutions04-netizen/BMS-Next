@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { query } from '@/lib/db'
 import { dispatchNotification } from '@/lib/email'
-import { saveUploadedFile } from '@/lib/uploads'
+import { saveUploadedFile, getFirmName } from '@/lib/uploads'
 
 export async function GET() {
   try {
@@ -103,7 +103,8 @@ export async function POST(req: NextRequest) {
 
     let fileName = null, fileSize = null, fileType = null, filePath = null
     if (file && file.size > 0) {
-      const saved = await saveUploadedFile(file, 'file')
+      const companyName = await getFirmName(firmId)
+      const saved = await saveUploadedFile(file, 'file', { folder: 'document', companyName })
       fileName = saved.fileName
       fileSize = saved.fileSize
       fileType = saved.fileType
@@ -147,7 +148,9 @@ export async function POST(req: NextRequest) {
           )
           dispatchNotification('Document Uploaded', `Document '${title}'${context ? ` for ${context}` : ''} was uploaded.`, uploadedBy)
         }
-      } catch {}
+      } catch (err) {
+        console.error('Document upload notification failed:', err)
+      }
     })()
 
     const [docRow] = await query<Record<string, unknown>>(

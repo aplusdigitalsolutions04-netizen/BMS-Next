@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { query } from '@/lib/db'
+import { query, getBidStatusCodes } from '@/lib/db'
 
 export async function GET(
   _req: NextRequest,
@@ -29,8 +29,30 @@ export async function PATCH(
 ) {
   try {
     const { id } = await params
-    const { uploadedBy } = await req.json()
-    await query(`UPDATE biddocument SET uploadedBy = ? WHERE id = ?`, [uploadedBy ?? null, id])
+    const body = await req.json()
+    
+    // Build update query dynamically based on what was sent
+    const updates: string[] = []
+    const values: any[] = []
+    
+    if (body.uploadedBy !== undefined) {
+      updates.push('uploadedBy = ?')
+      values.push(body.uploadedBy ?? null)
+    }
+    if (body.bidStatus !== undefined) {
+      const allowedStatuses = await getBidStatusCodes()
+      if (!allowedStatuses.includes(body.bidStatus)) {
+        return NextResponse.json({ error: 'Invalid bidStatus' }, { status: 400 })
+      }
+      updates.push('bidStatus = ?')
+      values.push(body.bidStatus)
+    }
+    
+    if (updates.length > 0) {
+      values.push(id)
+      await query(`UPDATE biddocument SET ${updates.join(', ')} WHERE id = ?`, values)
+    }
+
     const [row] = await query<Record<string, unknown>>(`SELECT * FROM biddocument WHERE id = ?`, [id])
     return NextResponse.json(row)
   } catch (error) {

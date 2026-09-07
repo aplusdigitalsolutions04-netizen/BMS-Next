@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import axios from 'axios';
 import { useApp } from '../../store/AppContext';
 import { generateDocNumber, formatFileSize, getFileIcon } from '../../utils/helpers';
@@ -15,6 +15,7 @@ import {
 import { logAudit } from '../../utils/auditLogger';
 import toast from 'react-hot-toast';
 import ConfirmModal from '../UI/ConfirmModal';
+import Pagination from '../UI/Pagination';
 
 //  Step config 
 const DOC_STEPS = [
@@ -119,6 +120,11 @@ export default function DocumentManagement() {
     }
     return true;
   });
+
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(12);
+  useEffect(() => { setCurrentPage(1); }, [selectedFirm, filterStatus, filterCategory, searchQuery, pageSize]);
+  const paginated = filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 
   function openAdd() {
     setEditing(null);
@@ -469,7 +475,7 @@ export default function DocumentManagement() {
 
       {/* Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-        {filtered.map(doc => {
+        {paginated.map(doc => {
           const firm         = firms.find(f => f.id === doc.firmId);
           const category     = categories.find(c => c.code === doc.categoryId);
           const status       = statuses.find(s => s.code === doc.statusId);
@@ -553,6 +559,21 @@ export default function DocumentManagement() {
           <FileText size={48} className={`mx-auto ${darkMode ? 'text-gray-600' : 'text-gray-300'}`} />
           <p className={`text-lg font-medium mt-4 ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>No documents found</p>
           <p className={`text-sm ${darkMode ? 'text-gray-500' : 'text-gray-400'}`}>Try adjusting your filters or upload a new document</p>
+        </div>
+      )}
+
+      {filtered.length > 0 && (
+        <div className={`${cardBg} rounded-2xl border`}>
+          <Pagination
+            currentPage={currentPage}
+            setCurrentPage={setCurrentPage}
+            pageSize={pageSize}
+            setPageSize={setPageSize}
+            totalItems={filtered.length}
+            darkMode={darkMode}
+            itemLabel="documents"
+            pageSizeOptions={[12, 24, 48, 96]}
+          />
         </div>
       )}
         </>

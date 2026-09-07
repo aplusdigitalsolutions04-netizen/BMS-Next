@@ -42,6 +42,7 @@ export default function BidAnalyserTab({
   const [overviewHtml, setOverviewHtml] = useState('');
   const [detailHtml,   setDetailHtml]   = useState('');
   const [uploading, setUploading]       = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
   const [dragOver, setDragOver]         = useState(false);
   const [copied, setCopied]             = useState(false);
   const [showDetail, setShowDetail]     = useState(false);
@@ -98,24 +99,41 @@ export default function BidAnalyserTab({
     } catch { }
 
     setUploading(true);
+    setUploadProgress(0);
     setAnalysis(null);
     setOverviewHtml(''); setDetailHtml('');
     const formData = new FormData();
     formData.append('file', file);
     const tid = toast.loading('Extracting & analysing with AI... this may take a minute.');
+
+    const progressInterval = setInterval(() => {
+      setUploadProgress(prev => {
+        if (prev >= 90) return prev;
+        return Math.min(90, prev + (Math.random() * 10 + 2));
+      });
+    }, 800);
+
     try {
       const res = await axios.post('/api/bids/analyze', formData, {
         headers: { 'Content-Type': 'multipart/form-data' },
         timeout: 150000,
       });
-      toast.success('Analysis complete!', { id: tid });
+      clearInterval(progressInterval);
+      setUploadProgress(100);
+      if (res.data.truncated) {
+        toast.error('AI response was cut short — some parameters or Terms & Conditions may be incomplete. Please review carefully.', { id: tid, duration: 6000 });
+      } else {
+        toast.success('Analysis complete!', { id: tid });
+      }
       setAnalysis(res.data);
       if (fileInputRef.current) fileInputRef.current.value = '';
     } catch (err: any) {
+      clearInterval(progressInterval);
+      setUploadProgress(0);
       const msg = err?.response?.data?.error || 'Analysis failed. Check PDF is valid and OpenAI is configured.';
       toast.error(msg, { id: tid });
     } finally {
-      setUploading(false);
+      setTimeout(() => setUploading(false), 500); // Give time for 100% animation
     }
   }
 
@@ -219,6 +237,7 @@ export default function BidAnalyserTab({
         offeredProduct: offered || null,
         categoryCode: saveForm.categoryCode || null,
         buyerTerms: analysis.buyerTerms || null,
+        bidStatus: null
       });
       toast.success('Bid saved successfully!');
       setShowSaveModal(false);
@@ -681,54 +700,94 @@ export default function BidAnalyserTab({
                   background: dragOver ? (darkMode ? 'rgba(124,58,237,0.1)' : 'rgba(124,58,237,0.04)') : 'transparent',
                 }}
               >
-                {/* Upload icon */}
-                <div style={{
-                  width: 68, height: 68, borderRadius: 20, marginBottom: 18,
-                  display: 'flex', alignItems: 'center', justifyContent: 'center',
-                  background: dragOver
-                    ? 'linear-gradient(135deg,#7c3aed,#4f46e5)'
-                    : ready
-                      ? 'linear-gradient(135deg,rgba(124,58,237,0.15),rgba(79,70,229,0.15))'
-                      : (darkMode ? '#1f2937' : '#f3f4f6'),
-                  boxShadow: dragOver ? '0 8px 24px rgba(124,58,237,0.35)' : ready ? '0 4px 16px rgba(124,58,237,0.15)' : 'none',
-                  transition: 'all 0.25s',
-                }}>
-                  <UploadCloud size={30} color={
-                    dragOver ? '#fff' : ready ? (darkMode ? '#a78bfa' : '#7c3aed') : (darkMode ? '#4b5563' : '#d1d5db')
-                  } />
-                </div>
+                {uploading ? (
+                  <div className="flex flex-col items-center justify-center w-full max-w-[240px]">
+                    <div style={{
+                      width: 68, height: 68, borderRadius: 20, marginBottom: 24,
+                      display: 'flex', alignItems: 'center', justifyContent: 'center',
+                      background: darkMode ? 'rgba(59,130,246,0.1)' : 'rgba(59,130,246,0.15)',
+                      boxShadow: '0 0 30px rgba(59,130,246,0.3)',
+                      animation: 'pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite'
+                    }}>
+                      <UploadCloud size={28} color="#3b82f6" />
+                    </div>
+                    
+                    <div style={{ width: '100%', backgroundColor: darkMode ? '#374151' : '#e5e7eb', borderRadius: 9999, height: 10, marginBottom: 12, overflow: 'hidden' }}>
+                      <div 
+                        style={{ 
+                          backgroundColor: '#2563eb', 
+                          height: '100%', 
+                          borderRadius: 9999, 
+                          transition: 'width 0.3s ease-out',
+                          width: `${uploadProgress}%`,
+                          position: 'relative'
+                        }}
+                      >
+                        <div style={{ position: 'absolute', inset: 0, backgroundColor: 'rgba(255,255,255,0.2)', width: '100%' }} />
+                      </div>
+                    </div>
+                    
+                    <p style={{ fontWeight: 600, fontSize: 14, margin: '0 0 4px', color: darkMode ? '#ffffff' : '#111827' }}>
+                      {uploadProgress < 30 ? 'Reading PDF document...' 
+                       : uploadProgress < 60 ? 'Extracting text parameters...' 
+                       : uploadProgress < 90 ? 'Analyzing with AI Model...' 
+                       : 'Finalizing insights...'}
+                    </p>
+                    <p style={{ fontSize: 12, color: textSecondary, margin: 0 }}>
+                      {Math.round(uploadProgress)}% Complete
+                    </p>
+                  </div>
+                ) : (
+                  <>
+                    <div style={{
+                      width: 68, height: 68, borderRadius: 20, marginBottom: 18,
+                      display: 'flex', alignItems: 'center', justifyContent: 'center',
+                      background: dragOver
+                        ? 'linear-gradient(135deg,#7c3aed,#4f46e5)'
+                        : ready
+                          ? 'linear-gradient(135deg,rgba(124,58,237,0.15),rgba(79,70,229,0.15))'
+                          : (darkMode ? '#1f2937' : '#f3f4f6'),
+                      boxShadow: dragOver ? '0 8px 24px rgba(124,58,237,0.35)' : ready ? '0 4px 16px rgba(124,58,237,0.15)' : 'none',
+                      transition: 'all 0.25s',
+                    }}>
+                      <UploadCloud size={30} color={
+                        dragOver ? '#fff' : ready ? (darkMode ? '#a78bfa' : '#7c3aed') : (darkMode ? '#4b5563' : '#d1d5db')
+                      } />
+                    </div>
 
-                <p style={{ fontWeight: 800, fontSize: 16, margin: '0 0 6px', color: darkMode ? '#f9fafb' : '#111827' }}>
-                  {dragOver ? 'Drop to Analyse!' : 'Tender / Bid PDF'}
-                </p>
-                <p style={{ fontSize: 13, color: darkMode ? '#9ca3af' : '#6b7280', margin: '0 0 22px', lineHeight: 1.5 }}>
-                  {ready ? 'Drag & drop here, or click the button below' : 'Enter Bid ID first to unlock'}
-                </p>
+                    <p style={{ fontWeight: 800, fontSize: 16, margin: '0 0 6px', color: darkMode ? '#f9fafb' : '#111827' }}>
+                      {dragOver ? 'Drop to Analyse!' : 'Tender / Bid PDF'}
+                    </p>
+                    <p style={{ fontSize: 13, color: darkMode ? '#9ca3af' : '#6b7280', margin: '0 0 22px', lineHeight: 1.5 }}>
+                      {ready ? 'Drag & drop here, or click the button below' : 'Enter Bid ID first to unlock'}
+                    </p>
 
-                {/* Upload button */}
-                <button
-                  onClick={e => { e.stopPropagation(); ready && fileInputRef.current?.click(); }}
-                  style={{
-                    display: 'inline-flex', alignItems: 'center', gap: 8,
-                    padding: '11px 28px', borderRadius: 12, border: 'none',
-                    cursor: ready ? 'pointer' : 'default',
-                    fontSize: 13, fontWeight: 700,
-                    background: ready
-                      ? 'linear-gradient(135deg, #7c3aed 0%, #4f46e5 100%)'
-                      : (darkMode ? '#374151' : '#e5e7eb'),
-                    color: ready ? '#fff' : (darkMode ? '#6b7280' : '#9ca3af'),
-                    boxShadow: ready ? '0 6px 20px rgba(124,58,237,0.35)' : 'none',
-                    transition: 'all 0.25s',
-                    letterSpacing: '0.01em',
-                  }}
-                >
-                  <UploadCloud size={15} />
-                  {dragOver ? 'Release to Analyse' : 'Choose PDF File'}
-                </button>
+                    {/* Upload button */}
+                    <button
+                      onClick={e => { e.stopPropagation(); ready && fileInputRef.current?.click(); }}
+                      style={{
+                        display: 'inline-flex', alignItems: 'center', gap: 8,
+                        padding: '11px 28px', borderRadius: 12, border: 'none',
+                        cursor: ready ? 'pointer' : 'default',
+                        fontSize: 13, fontWeight: 700,
+                        background: ready
+                          ? 'linear-gradient(135deg, #7c3aed 0%, #4f46e5 100%)'
+                          : (darkMode ? '#374151' : '#e5e7eb'),
+                        color: ready ? '#fff' : (darkMode ? '#6b7280' : '#9ca3af'),
+                        boxShadow: ready ? '0 6px 20px rgba(124,58,237,0.35)' : 'none',
+                        transition: 'all 0.25s',
+                        letterSpacing: '0.01em',
+                      }}
+                    >
+                      <UploadCloud size={15} />
+                      {dragOver ? 'Release to Analyse' : 'Choose PDF File'}
+                    </button>
 
-                <p style={{ fontSize: 11, color: darkMode ? '#4b5563' : '#d1d5db', marginTop: 16 }}>
-                  PDF only · Max 50 MB · Powered by OpenAI
-                </p>
+                    <p style={{ fontSize: 11, color: darkMode ? '#4b5563' : '#d1d5db', marginTop: 16 }}>
+                      PDF only · Max 50 MB · Powered by OpenAI
+                    </p>
+                  </>
+                )}
               </div>
             </div>
 
@@ -859,11 +918,38 @@ export default function BidAnalyserTab({
                   className={`${inputClass} min-h-[100px] max-h-[200px] resize-y text-xs font-mono`}
                 />
 
-                {productComparison.length > 0 && (
-                  <div className="mt-3">
-                    <p className={`text-xs font-bold mb-2 ${textPrimary}`}>Tender Requirement vs Your Product</p>
-                    <div className={`rounded-lg border overflow-hidden ${darkMode ? 'border-gray-700' : 'border-gray-200'}`}>
-                      <div className="max-h-[220px] overflow-y-auto">
+                {productComparison.length > 0 && (() => {
+                  let score = 0;
+                  productComparison.forEach(c => {
+                    if (c.match === 'yes') score += 1;
+                    else if (c.match === 'partial') score += 0.5;
+                  });
+                  const matchScore = Math.round((score / productComparison.length) * 100);
+                  return (
+                    <div className="mt-4">
+                      <div className="mb-4 bg-white dark:bg-gray-800 p-4 rounded-xl border dark:border-gray-700 shadow-sm">
+                        <div className="flex items-center justify-between mb-2">
+                          <p className={`text-sm font-bold ${textPrimary}`}>Match Score</p>
+                          <span className={`text-lg font-bold ${
+                            matchScore >= 80 ? 'text-emerald-500' : matchScore >= 50 ? 'text-amber-500' : 'text-red-500'
+                          }`}>{matchScore}%</span>
+                        </div>
+                        <div className={`w-full h-2.5 rounded-full overflow-hidden ${darkMode ? 'bg-gray-700' : 'bg-gray-200'}`}>
+                          <div 
+                            className={`h-full rounded-full transition-all duration-1000 ${
+                              matchScore >= 80 ? 'bg-emerald-500' : matchScore >= 50 ? 'bg-amber-500' : 'bg-red-500'
+                            }`}
+                            style={{ width: `${matchScore}%` }}
+                          />
+                        </div>
+                        <p className={`text-xs mt-2 ${textSecondary}`}>
+                          {matchScore >= 80 ? 'Excellent match. Highly recommended to apply.' : matchScore >= 50 ? 'Partial match. Review requirements carefully.' : 'Poor match. Product may not meet tender criteria.'}
+                        </p>
+                      </div>
+
+                      <p className={`text-xs font-bold mb-2 ${textPrimary}`}>Tender Requirement vs Your Product</p>
+                      <div className={`rounded-lg border overflow-hidden ${darkMode ? 'border-gray-700' : 'border-gray-200'}`}>
+                        <div className="max-h-[220px] overflow-y-auto">
                         <table className="w-full text-xs">
                           <thead className={`${darkMode ? 'bg-gray-700' : 'bg-gray-100'} sticky top-0`}>
                             <tr>
@@ -904,7 +990,8 @@ export default function BidAnalyserTab({
                       </div>
                     )}
                   </div>
-                )}
+                  );
+                })()}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

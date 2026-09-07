@@ -1,9 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
-import fs from 'fs'
-import path from 'path'
 import pdfParse from 'pdf-parse'
 import openai from '@/lib/openai'
-import { saveUploadedFile, UPLOADS_DIR, ensureUploadsDir } from '@/lib/uploads'
+import { saveUploadedFile } from '@/lib/uploads'
 
 // Lines that are PDF page-footer junk (per-page disclaimer, page numbers, generation timestamps)
 // rather than actual buyer T&C content. GeM PDFs repeat these on EVERY page, so they must be
@@ -19,7 +17,11 @@ function isFooterNoiseLine(line: string): boolean {
   if (/page\s*\d+\s*(of|\/)\s*\d+/i.test(line)) return true
   if (/^page\s*\d+$/i.test(line)) return true
   if (/^\d{1,4}\s*\/\s*\d{1,4}$/.test(line)) return true
-  if (/^\d{1,4}$/.test(line)) return true
+  // NOTE: a bare standalone number line (e.g. "9") used to be stripped here as a
+  // presumed page number, but PDF text extraction often puts a numbered clause's
+  // "9." on its own line, separate from the clause text on the next line -- that
+  // silently deleted the marker and merged/lost real T&C clauses (9, 10, 11, ...).
+  // Real page-number-only footers are still caught by the "Page N" / "N of M" rules above.
   if (/^generated\s*(on|date|by)\b/i.test(line)) return true
   if (/^dated\s*:/i.test(line)) return true
   if (/^printed\s*(on|by)\b/i.test(line)) return true
@@ -37,14 +39,26 @@ function extractBuyerAddedTerms(rawText: string): string {
 
   // Only genuine one-time closing markers -- NOT "Disclaimer", which repeats on every page
   // footer and would truncate multi-page T&C content after just the first page.
+  // "Additional Terms and Conditions" / "ATC" is a separate, generic boilerplate section
+  // that follows the buyer-specific terms in GeM PDFs -- it must stop extraction too,
+  // otherwise that generic section gets appended onto the real buyer terms.
   const endMarkers = [
     /This Bid is governed by the General Terms and Conditions/i,
     /In terms of GeM GTC/i,
+    /Additional\s+Terms\s+(?:and|&)\s+Conditions/i,
     /\n\s*---+\s*\n/,
   ]
+  // Cut at whichever marker occurs EARLIEST in the text, not just the first one in this
+  // list that happens to match -- array order isn't necessarily the order they appear in.
+  let cutIndex: number | undefined
   for (const em of endMarkers) {
     const e = section.match(em)
-    if (e && e.index !== undefined) { section = section.slice(0, e.index); break }
+    if (e && e.index !== undefined && (cutIndex === undefined || e.index < cutIndex)) {
+      cutIndex = e.index
+    }
+  }
+  if (cutIndex !== undefined) {
+    section = section.slice(0, cutIndex)
   }
 
   const lines = section.split('\n').map((l) => l.trim())
@@ -86,15 +100,15 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'No file uploaded' }, { status: 400 })
     }
 
-    ensureUploadsDir()
-    const saved = await saveUploadedFile(file, 'file')
-    const fullPath = path.join(UPLOADS_DIR, path.basename(saved.filePath))
+    const fileBuffer = Buffer.from(await file.arrayBuffer())
+    const saved = await saveUploadedFile(file, 'file', { folder: 'bidPdf' })
 
-    // 1. Parse PDF
+    // 1. Parse PDF -- read straight from the uploaded file's own bytes (kept in memory
+    // above) rather than reading it back from storage, since it now lives in Google Drive
+    // rather than the local uploads/ folder.
     let rawText = ''
     try {
-      const dataBuffer = fs.readFileSync(fullPath)
-      const pdfData = await pdfParse(dataBuffer)
+      const pdfData = await pdfParse(fileBuffer)
       rawText = pdfData.text
     } catch (pdfErr) {
       console.error('PDF parse error:', pdfErr)
@@ -131,7 +145,7 @@ The JSON MUST have EXACTLY two keys:
 - "RA Required" (Strictly "Yes" or "No")
 - "RA Type"
 - "Bid Address"
-- "Terms & Conditions" (Extract all terms and conditions, payment terms, delivery timelines, guarantee/warranty, and other conditions mentioned in the document as a comprehensive text block).
+- "Terms & Conditions" (Extract ONLY the "Buyer Added Bid Specific Terms and Conditions" section -- payment terms, delivery timelines, guarantee/warranty, and other conditions specific to THIS bid, as a comprehensive text block. Do NOT include the generic "Additional Terms and Conditions" (ATC) boilerplate section, or the standard "General Terms and Conditions" / GeM GTC clauses that follow it -- those are the same on every bid, not buyer-specific).
 
 
 ALSO, for EACH item in the tender, add three parameters:
@@ -153,8 +167,14 @@ RULES FOR SUMMARY MARKDOWN:
 - Include a 2-column table for Quick Overview.
 - Include detailed description, technical specifications, EMD details, MSME benefits, timeline, terms & conditions.
 
+IMPORTANT -- the document text below is extracted from a PDF and repeats page-footer junk on
+every page: disclaimers ("Disclaimer: this is a system/computer generated document..."), "no
+signature required" notices, page numbers, and generation timestamps. These are NOT part of
+the tender's actual terms and conditions -- do not mention them, quote them, or include them
+anywhere in "summaryMarkdown" or the "Terms & Conditions" parameter value.
+
 DOCUMENT TEXT:
-${rawText.substring(0, 60000)}`
+${rawText.split('\n').filter((line) => !isFooterNoiseLine(line.trim())).join('\n').substring(0, 60000)}`
 
     let completion
     try {
@@ -162,7 +182,7 @@ ${rawText.substring(0, 60000)}`
         messages: [{ role: 'user', content: prompt }],
         model: 'gpt-4o-mini',
         temperature: 0.2,
-        max_tokens: 8000,
+        max_tokens: 16000,
         response_format: { type: 'json_object' },
       })
     } catch (aiErr) {
@@ -174,6 +194,10 @@ ${rawText.substring(0, 60000)}`
           ? 'OpenAI rate limit reached. Please try again after a moment.'
           : `OpenAI error: ${detail.slice(0, 200)}`
       return NextResponse.json({ error: msg }, { status: 500 })
+    }
+
+    if (completion.choices[0]?.finish_reason === 'length') {
+      console.error('bids/analyze: OpenAI response truncated by max_tokens limit')
     }
 
     let result: { summaryMarkdown?: string; parameters?: { name: string; value: string | null }[] }
@@ -190,6 +214,7 @@ ${rawText.substring(0, 60000)}`
       summary: result.summaryMarkdown ?? '',
       parameters: Array.isArray(result.parameters) ? result.parameters : [],
       buyerTerms,
+      truncated: completion.choices[0]?.finish_reason === 'length',
       fileName: file.name,
       filePath: saved.filePath,
     })

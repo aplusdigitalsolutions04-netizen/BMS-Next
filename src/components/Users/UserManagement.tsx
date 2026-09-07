@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useApp } from '../../store/AppContext';
 import type { User } from '../../types';
 import {
@@ -13,6 +13,7 @@ import { menuItems } from '../Layout/Sidebar';
 import axios from 'axios';
 import toast from 'react-hot-toast';
 import ConfirmModal from '../UI/ConfirmModal';
+import Pagination from '../UI/Pagination';
 
 //  Role meta (icon + palette) keyed by uppercase role ID 
 const ROLE_META: Record<string, {
@@ -79,6 +80,11 @@ export default function UserManagement() {
     const matchRole = roleFilter === 'all' || u.roleId === roleFilter;
     return matchSearch && matchRole;
   });
+
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(12);
+  useEffect(() => { setCurrentPage(1); }, [searchQuery, roleFilter, pageSize]);
+  const paginatedUsers = filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 
   const selectedRole    = roles.find(r => r.id === form.roleId);
   const rolePermissions = selectedRole?.permissions.filter(p => !p.startsWith('tab:')) || [];
@@ -260,18 +266,6 @@ export default function UserManagement() {
           <span className="w-2 h-2 rounded-full bg-gray-400" />
           <p className={`text-sm ${textSecondary}`}><span className={`font-bold ${textPrimary}`}>{users.length - activeCount}</span> Inactive</p>
         </div>
-        {/* role chips */}
-        <div className="flex items-center gap-1.5 flex-wrap ml-auto">
-          {roles.map(role => {
-            const meta  = getRoleMeta(role.id);
-            const count = users.filter(u => u.roleId === role.id).length;
-            return (
-              <span key={role.id} className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold ${meta.soft}`}>
-                <meta.Icon size={11} /> {role.name} <span className="opacity-60">{count}</span>
-              </span>
-            );
-          })}
-        </div>
       </div>
 
       {/*  Search + role filter  */}
@@ -338,7 +332,7 @@ export default function UserManagement() {
       {/*  Member card grid  */}
       {!showMatrix && filtered.length > 0 && (
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
-          {filtered.map(u => {
+          {paginatedUsers.map(u => {
             const meta = getRoleMeta(u.roleId);
             const role = roles.find(r => r.id === u.roleId);
             return (
@@ -422,6 +416,21 @@ export default function UserManagement() {
               </div>
             );
           })}
+        </div>
+      )}
+
+      {!showMatrix && filtered.length > 0 && (
+        <div className={`${cardBg} rounded-2xl border`}>
+          <Pagination
+            currentPage={currentPage}
+            setCurrentPage={setCurrentPage}
+            pageSize={pageSize}
+            setPageSize={setPageSize}
+            totalItems={filtered.length}
+            darkMode={darkMode}
+            itemLabel="users"
+            pageSizeOptions={[12, 24, 48, 96]}
+          />
         </div>
       )}
 

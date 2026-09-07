@@ -17,6 +17,11 @@ const permColors: Record<string, string> = {
   download: '#06b6d4', upload: '#8b5cf6', approve: '#ec4899', archive: '#6b7280',
 };
 
+// Display-only labels -- the underlying permission keys (e.g. "approve") stay the same so
+// existing role data isn't affected; "approve" specifically is renamed here since it's the
+// permission that gates the Document Approvals page, and "approve" alone read as too generic.
+const permLabels: Record<string, string> = { approve: 'Document Approval' };
+
 export default function RoleManagement() {
   const { state, dispatch } = useApp();
   const { darkMode, roles, users } = state;
@@ -152,7 +157,7 @@ export default function RoleManagement() {
                         : darkMode ? 'bg-gray-700 text-gray-500 line-through' : 'bg-gray-100 text-gray-400 line-through'
                     }`} style={role.permissions.includes(perm) ? { backgroundColor: permColors[perm] } : undefined}>
                       {role.permissions.includes(perm) ? <Check size={10} /> : <X size={10} />}
-                      {perm}
+                      {permLabels[perm] || perm}
                     </span>
                   ))}
                 </div>
@@ -214,7 +219,7 @@ export default function RoleManagement() {
               <tr className={`border-b ${darkMode ? 'border-gray-700' : 'border-gray-200'}`}>
                 <th className={`px-4 py-3 text-left text-xs font-semibold uppercase ${textSecondary}`}>Role</th>
                 {ALL_PERMISSIONS.map(p => (
-                  <th key={p} className={`px-4 py-3 text-center text-xs font-semibold uppercase ${textSecondary}`}>{p}</th>
+                  <th key={p} className={`px-4 py-3 text-center text-xs font-semibold uppercase ${textSecondary}`}>{permLabels[p] || p}</th>
                 ))}
               </tr>
             </thead>
@@ -250,67 +255,6 @@ export default function RoleManagement() {
           <div>
             <label className={labelClass}>Description</label>
             <input className={inputClass} value={form.description} onChange={e => setForm({...form, description: e.target.value})} placeholder="Brief description of this role" />
-          </div>
-
-          {/* Action Permissions */}
-          <div>
-            <div className="flex items-center justify-between mb-2">
-              <label className={labelClass} style={{ marginBottom: 0 }}>Action Permissions</label>
-              <div className="flex gap-2">
-                <button type="button" onClick={() => setSeedPerms([...ALL_PERMISSIONS])} className="text-xs text-blue-500 hover:text-blue-600 font-medium">All</button>
-                <span className={`text-xs ${darkMode ? 'text-gray-500' : 'text-gray-400'}`}>·</span>
-                <button type="button" onClick={() => setSeedPerms([])} className={`text-xs font-medium ${darkMode ? 'text-gray-500 hover:text-red-400' : 'text-gray-400 hover:text-red-500'}`}>None</button>
-              </div>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {ALL_PERMISSIONS.map(perm => {
-                const active = seedPerms.includes(perm);
-                return (
-                  <button
-                    key={perm}
-                    type="button"
-                    onClick={() => setSeedPerms(p => active ? p.filter(x => x !== perm) : [...p, perm])}
-                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all ${
-                      active ? 'text-white border-transparent' : darkMode ? 'bg-gray-700 border-gray-600 text-gray-400' : 'bg-white border-gray-200 text-gray-400'
-                    }`}
-                    style={active ? { backgroundColor: permColors[perm] } : undefined}
-                  >
-                    {active ? <Check size={11} /> : <X size={11} />}
-                    {perm.charAt(0).toUpperCase() + perm.slice(1)}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Module Access */}
-          <div>
-            <div className="flex items-center justify-between mb-2">
-              <label className={labelClass} style={{ marginBottom: 0 }}>Module Access</label>
-              <div className="flex gap-2">
-                <button type="button" onClick={() => setSeedTabs(menuItems.map(m => m.id))} className="text-xs text-blue-500 hover:text-blue-600 font-medium">All</button>
-                <span className={`text-xs ${darkMode ? 'text-gray-500' : 'text-gray-400'}`}>·</span>
-                <button type="button" onClick={() => setSeedTabs([])} className={`text-xs font-medium ${darkMode ? 'text-gray-500 hover:text-red-400' : 'text-gray-400 hover:text-red-500'}`}>None</button>
-              </div>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {menuItems.map(item => {
-                const active = seedTabs.includes(item.id);
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => setSeedTabs(p => active ? p.filter(x => x !== item.id) : [...p, item.id])}
-                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all ${
-                      active ? 'bg-indigo-500 text-white border-transparent' : darkMode ? 'bg-gray-700 border-gray-600 text-gray-400' : 'bg-white border-gray-200 text-gray-400'
-                    }`}
-                  >
-                    {active ? <Check size={11} /> : <X size={11} />}
-                    {item.label}
-                  </button>
-                );
-              })}
-            </div>
           </div>
 
           <div className="flex justify-end gap-3 pt-2">

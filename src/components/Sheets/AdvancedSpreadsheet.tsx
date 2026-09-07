@@ -4,7 +4,7 @@ import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { Workbook } from "@fortune-sheet/react";
 import "@fortune-sheet/react/dist/index.css";
 import axios from 'axios';
-import { ChevronLeft, Loader2, Check } from 'lucide-react';
+import { ChevronLeft, Loader2, Check, Share2, Copy, Link as LinkIcon } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useApp } from '../../store/AppContext';
 
@@ -21,6 +21,12 @@ export default function AdvancedSpreadsheet({ sheetId, onBack }: AdvancedSpreads
   const [sheetName, setSheetName] = useState('');
   const [initialData, setInitialData] = useState<any[]>([]);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const [showShareModal, setShowShareModal] = useState(false);
+  const [shareMode, setShareMode] = useState<'NONE' | 'VIEW' | 'EDIT'>('NONE');
+  const [shareToken, setShareToken] = useState<string | null>(null);
+  const [isUpdatingShare, setIsUpdatingShare] = useState(false);
+  const [shareEmail, setShareEmail] = useState('');
+  const [isSendingEmail, setIsSendingEmail] = useState(false);
 
   const isInitialMount = useRef(true);
   // Tracks the most recent unsaved data/name so a refresh/close/navigate-away between
@@ -41,6 +47,8 @@ export default function AdvancedSpreadsheet({ sheetId, onBack }: AdvancedSpreads
         setLoading(true);
         const res = await axios.get(`/api/advanced-sheets/${sheetId}`);
         setSheetName(res.data.name);
+        if (res.data.shareMode) setShareMode(res.data.shareMode);
+        if (res.data.shareToken) setShareToken(res.data.shareToken);
         const data = typeof res.data.data === 'string' ? JSON.parse(res.data.data) : res.data.data;
         
         const validData = Array.isArray(data) && data.length > 0 ? data : [{
@@ -132,8 +140,12 @@ export default function AdvancedSpreadsheet({ sheetId, onBack }: AdvancedSpreads
       hasPendingSaveRef.current = false;
       setSaveState('saved');
       setTimeout(() => setSaveState('idle'), 1500);
-    } catch {
-      toast.error('Failed to save workbook');
+    } catch (err: any) {
+      if (err?.response?.status === 409) {
+        toast.error('Save blocked: this looks like fewer sheets than already saved. Please refresh the page before continuing, so no data is lost.', { duration: 8000 });
+      } else {
+        toast.error('Failed to save workbook');
+      }
       setSaveState('idle');
     } finally {
       savingInFlightRef.current = false;
@@ -164,6 +176,46 @@ export default function AdvancedSpreadsheet({ sheetId, onBack }: AdvancedSpreads
     const newName = e.target.value;
     setSheetName(newName);
     scheduleSave(null, newName);
+  };
+
+  const updateShareMode = async (mode: 'NONE' | 'VIEW' | 'EDIT') => {
+    setIsUpdatingShare(true);
+    try {
+      const res = await axios.put(`/api/advanced-sheets/${sheetId}`, { shareMode: mode });
+      setShareMode(mode);
+      if (res.data.shareToken) {
+        setShareToken(res.data.shareToken);
+      }
+      toast.success('Sharing settings updated');
+    } catch {
+      toast.error('Failed to update sharing settings');
+    } finally {
+      setIsUpdatingShare(false);
+    }
+  };
+
+  const copyShareLink = () => {
+    if (!shareToken) return;
+    const link = `${window.location.origin}/share/sheet/${shareToken}`;
+    navigator.clipboard.writeText(link);
+    toast.success('Share link copied to clipboard!');
+  };
+
+  const sendShareEmail = async () => {
+    if (!shareEmail || !shareEmail.includes('@')) {
+      toast.error('Please enter a valid email address');
+      return;
+    }
+    setIsSendingEmail(true);
+    try {
+      await axios.post(`/api/advanced-sheets/${sheetId}/share-email`, { email: shareEmail });
+      toast.success('Email sent successfully!');
+      setShareEmail('');
+    } catch {
+      toast.error('Failed to send email');
+    } finally {
+      setIsSendingEmail(false);
+    }
   };
 
   // Stable identity (only depends on scheduleSave, which is itself stable) so FortuneSheet
@@ -236,6 +288,19 @@ export default function AdvancedSpreadsheet({ sheetId, onBack }: AdvancedSpreads
             {saveState === 'idle' && <span>All changes saved</span>}
           </div>
         </div>
+        <div className="ml-auto">
+          <button
+            onClick={() => setShowShareModal(true)}
+            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium transition ${
+              shareMode !== 'NONE'
+                ? 'bg-blue-50 text-blue-600 hover:bg-blue-100 dark:bg-blue-900/30 dark:text-blue-400 dark:hover:bg-blue-900/50'
+                : darkMode ? 'bg-gray-700 text-gray-300 hover:bg-gray-600' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+            }`}
+          >
+            <Share2 size={16} />
+            {shareMode !== 'NONE' ? 'Shared' : 'Share'}
+          </button>
+        </div>
       </div>
 
       {/* Spreadsheet Container */}
@@ -252,6 +317,113 @@ export default function AdvancedSpreadsheet({ sheetId, onBack }: AdvancedSpreads
           />
         </div>
       </div>
+
+      {/* Share Modal */}
+      {showShareModal && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setShowShareModal(false)} />
+          <div className={`relative w-full max-w-md rounded-2xl border shadow-2xl p-6 ${darkMode ? 'bg-gray-800 border-gray-700' : 'bg-white border-gray-200'}`}>
+            <div className="flex items-center gap-3 mb-6">
+              <div className="w-10 h-10 rounded-xl bg-blue-100 dark:bg-blue-900/50 flex items-center justify-center text-blue-600 dark:text-blue-400 flex-shrink-0">
+                <Share2 size={20} />
+              </div>
+              <div>
+                <h3 className={`font-bold text-lg ${darkMode ? 'text-white' : 'text-gray-900'}`}>Share Workbook</h3>
+                <p className={`text-xs ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>Anyone with the link can access</p>
+              </div>
+            </div>
+
+            <div className="space-y-4 mb-6">
+              <label className={`flex items-center justify-between p-3 rounded-xl border cursor-pointer transition ${
+                shareMode === 'NONE' 
+                  ? darkMode ? 'border-blue-500 bg-blue-900/20' : 'border-blue-500 bg-blue-50' 
+                  : darkMode ? 'border-gray-700 hover:bg-gray-700' : 'border-gray-200 hover:bg-gray-50'
+              }`}>
+                <div>
+                  <div className={`font-semibold text-sm ${darkMode ? 'text-gray-200' : 'text-gray-900'}`}>Off</div>
+                  <div className={`text-xs mt-0.5 ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>Only you can access this workbook</div>
+                </div>
+                <input type="radio" name="shareMode" checked={shareMode === 'NONE'} onChange={() => updateShareMode('NONE')} className="w-4 h-4 text-blue-600" disabled={isUpdatingShare} />
+              </label>
+
+              <label className={`flex items-center justify-between p-3 rounded-xl border cursor-pointer transition ${
+                shareMode === 'VIEW' 
+                  ? darkMode ? 'border-blue-500 bg-blue-900/20' : 'border-blue-500 bg-blue-50' 
+                  : darkMode ? 'border-gray-700 hover:bg-gray-700' : 'border-gray-200 hover:bg-gray-50'
+              }`}>
+                <div>
+                  <div className={`font-semibold text-sm ${darkMode ? 'text-gray-200' : 'text-gray-900'}`}>View Only</div>
+                  <div className={`text-xs mt-0.5 ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>Anyone with link can view but not edit</div>
+                </div>
+                <input type="radio" name="shareMode" checked={shareMode === 'VIEW'} onChange={() => updateShareMode('VIEW')} className="w-4 h-4 text-blue-600" disabled={isUpdatingShare} />
+              </label>
+
+              <label className={`flex items-center justify-between p-3 rounded-xl border cursor-pointer transition ${
+                shareMode === 'EDIT' 
+                  ? darkMode ? 'border-blue-500 bg-blue-900/20' : 'border-blue-500 bg-blue-50' 
+                  : darkMode ? 'border-gray-700 hover:bg-gray-700' : 'border-gray-200 hover:bg-gray-50'
+              }`}>
+                <div>
+                  <div className={`font-semibold text-sm ${darkMode ? 'text-gray-200' : 'text-gray-900'}`}>Editable</div>
+                  <div className={`text-xs mt-0.5 ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>Anyone with link can edit the data</div>
+                </div>
+                <input type="radio" name="shareMode" checked={shareMode === 'EDIT'} onChange={() => updateShareMode('EDIT')} className="w-4 h-4 text-blue-600" disabled={isUpdatingShare} />
+              </label>
+            </div>
+
+            {shareMode !== 'NONE' && shareToken && (
+              <div className="space-y-4 mb-6">
+                <div className={`p-3 rounded-xl border flex items-center gap-3 ${darkMode ? 'bg-gray-900 border-gray-700' : 'bg-gray-50 border-gray-200'}`}>
+                  <LinkIcon size={16} className={darkMode ? 'text-gray-500' : 'text-gray-400'} />
+                  <div className={`text-xs truncate flex-1 font-mono ${darkMode ? 'text-gray-300' : 'text-gray-600'}`}>
+                    {`${window.location.origin}/share/sheet/${shareToken}`}
+                  </div>
+                  <button
+                    onClick={copyShareLink}
+                    className={`p-1.5 rounded-lg transition ${darkMode ? 'hover:bg-gray-800 text-gray-300' : 'hover:bg-white text-gray-700 shadow-sm'}`}
+                    title="Copy Link"
+                  >
+                    <Copy size={14} />
+                  </button>
+                </div>
+
+                <div>
+                  <label className={`block text-xs font-semibold mb-1.5 ${darkMode ? 'text-gray-400' : 'text-gray-600'}`}>Email to a person</label>
+                  <div className="flex gap-2">
+                    <input
+                      type="email"
+                      value={shareEmail}
+                      onChange={e => setShareEmail(e.target.value)}
+                      onKeyDown={e => e.key === 'Enter' && sendShareEmail()}
+                      placeholder="e.g. colleague@company.com"
+                      className={`flex-1 px-3 py-2 text-sm rounded-xl border outline-none transition ${
+                        darkMode ? 'bg-gray-700 border-gray-600 text-white placeholder-gray-400 focus:border-blue-500' : 'bg-white border-gray-300 text-gray-900 placeholder-gray-400 focus:border-blue-500'
+                      }`}
+                    />
+                    <button
+                      onClick={sendShareEmail}
+                      disabled={isSendingEmail || !shareEmail}
+                      className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium rounded-xl transition disabled:opacity-50 flex items-center gap-2 shrink-0"
+                    >
+                      {isSendingEmail ? <Loader2 size={16} className="animate-spin" /> : null}
+                      Send
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <button
+              onClick={() => setShowShareModal(false)}
+              className={`w-full py-2.5 rounded-xl text-sm font-medium transition ${
+                darkMode ? 'bg-gray-700 text-white hover:bg-gray-600' : 'bg-gray-100 text-gray-900 hover:bg-gray-200'
+              }`}
+            >
+              Done
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

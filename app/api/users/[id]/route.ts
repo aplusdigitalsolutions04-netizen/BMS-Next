@@ -29,9 +29,13 @@ export async function PUT(
       }
     }
 
-    // Build update
-    const setParts: string[] = ['fullName=?', 'email=?', 'roleCode=?']
-    const setValues: unknown[] = [fullName, email, roleCode]
+    // Build update -- only touch fields that were actually sent, so a partial payload
+    // (e.g. just a password or avatar change) can never null out the others.
+    const setParts: string[] = []
+    const setValues: unknown[] = []
+    if (fullName !== undefined) { setParts.push('fullName=?'); setValues.push(fullName) }
+    if (email !== undefined) { setParts.push('email=?'); setValues.push(email) }
+    if (roleCode !== undefined) { setParts.push('roleCode=?'); setValues.push(roleCode) }
 
     if (password) {
       setParts.push('password=?')
@@ -55,8 +59,10 @@ export async function PUT(
       setValues.push(customPermsJson)
     }
 
-    setValues.push(id)
-    await query(`UPDATE user SET ${setParts.join(', ')} WHERE id=?`, setValues)
+    if (setParts.length > 0) {
+      setValues.push(id)
+      await query(`UPDATE user SET ${setParts.join(', ')} WHERE id=?`, setValues)
+    }
 
     const [userRow] = await query<Record<string, unknown>>(
       `SELECT u.id, u.username, u.fullName, u.email, u.roleCode, u.isActive, u.lastLogin, u.avatar,

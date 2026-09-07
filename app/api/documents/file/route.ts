@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import fs from 'fs'
 import path from 'path'
-import { UPLOADS_DIR } from '@/lib/uploads'
+import { UPLOADS_DIR, updateUploadedFileContent } from '@/lib/uploads'
 
 export async function PUT(req: NextRequest) {
   try {
@@ -17,12 +17,15 @@ export async function PUT(req: NextRequest) {
       return NextResponse.json({ error: 'Invalid file' }, { status: 400 })
     }
 
-    const filePath = path.join(UPLOADS_DIR, safe)
-    if (!fs.existsSync(filePath)) {
-      return NextResponse.json({ error: 'File not found' }, { status: 404 })
-    }
+    const buffer = Buffer.from(content, 'utf8')
+    await updateUploadedFileContent(safe, buffer, 'text/html')
 
-    fs.writeFileSync(filePath, content, 'utf8')
+    // The /uploads serving route write-through-caches Drive files to local disk on first
+    // read -- refresh that cache copy too (or drop it) so a stale pre-edit version doesn't
+    // keep being served instead of the content just saved.
+    const filePath = path.join(UPLOADS_DIR, safe)
+    fs.writeFile(filePath, buffer, () => {})
+
     return NextResponse.json({ ok: true })
   } catch (error) {
     console.error('File update error:', error)

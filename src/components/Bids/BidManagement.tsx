@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
-import { Bot, FolderOpen, Paperclip, FileText, X, Loader2, Sparkles, UploadCloud } from 'lucide-react';
+import { FileText, X, Loader2, Sparkles, UploadCloud } from 'lucide-react';
 import { useApp } from '../../store/AppContext';
 import toast from 'react-hot-toast';
 import BidAnalyserTab from './BidAnalyserTab';
@@ -16,12 +16,34 @@ export default function BidManagement() {
   const { darkMode } = state;
   const { cardBg, textPrimary, textSecondary, divider, inputClass } = getBidTheme(darkMode);
 
-  const [activeTab, setActiveTab] = useState<'analyzer' | 'saved' | 'bid-docs'>('analyzer');
+  const viewToTab = (v: string): 'analyzer' | 'saved' | 'bid-docs' =>
+    v === 'saved-bids' ? 'saved' : v === 'bid-docs' ? 'bid-docs' : 'analyzer';
+
+  const [activeTab, setActiveTabState] = useState<'analyzer' | 'saved' | 'bid-docs'>(() => {
+    if (typeof window === 'undefined') return 'analyzer';
+    return viewToTab(state.currentView);
+  });
+
+  // "AI Analyser", "Saved Bids" and "Bid Documents" are three separate sidebar entries but
+  // share this one mounted component. setActiveTab keeps the sidebar highlight (state.currentView)
+  // and the URL in sync with the tab whenever it's switched from inside this component (e.g.
+  // BidAnalyserTab jumping to "saved" after a save); the effect below does the reverse -- when
+  // the sidebar itself is clicked, currentView changes and this component re-syncs its tab.
+  function setActiveTab(tab: 'analyzer' | 'saved' | 'bid-docs') {
+    setActiveTabState(tab);
+    const view = tab === 'saved' ? 'saved-bids' : tab === 'bid-docs' ? 'bid-docs' : 'bids';
+    if (state.currentView !== view) {
+      dispatch({ type: 'SET_VIEW', payload: view as any });
+      window.history.pushState(null, '', `/${view}`);
+    }
+  }
 
   // Shared state
   const [savedBids, setSavedBids]   = useState<SavedBid[]>([]);
   const [loadingBids, setLoadingBids] = useState(false);
-  const [pdfPreview, setPdfPreview] = useState<{ url: string; name: string } | null>(null);
+  function openPdfInNewTab(p: { url: string; name: string } | null) {
+    if (p) window.open(p.url, '_blank', 'noopener,noreferrer');
+  }
 
   // Generate Document state (shared between Saved Bids + Bid Documents tabs)
   const [showGenDocModal, setShowGenDocModal]     = useState(false);
@@ -49,20 +71,36 @@ export default function BidManagement() {
     userRole === 'MANAGER' ||
     userCustomPerms.includes('bid:edit-parameters');
 
+  // BidManagement stays mounted across sidebar clicks between its own sub-tabs (all three
+  // dispatch into this one component), so re-sync the local tab whenever the sidebar/dashboard
+  // changes currentView to one of the three bid views.
+  useEffect(() => {
+    if (state.currentView !== 'bids' && state.currentView !== 'saved-bids' && state.currentView !== 'bid-docs') return;
+    setActiveTabState(viewToTab(state.currentView));
+  }, [state.currentView]);
+
   useEffect(() => {
     if (activeTab === 'saved') fetchSavedBids();
     if (activeTab === 'bid-docs') fetchSavedBids();
   }, [activeTab]);
 
-  async function fetchSavedBids() {
-    setLoadingBids(true);
+  // Background auto-refresh every 5s so a bid saved/edited by another user shows up here
+  // without a manual reload -- silent (isPoll) so it never flashes the loading spinner.
+  useEffect(() => {
+    if (activeTab !== 'saved' && activeTab !== 'bid-docs') return;
+    const id = setInterval(() => fetchSavedBids(true), 5000);
+    return () => clearInterval(id);
+  }, [activeTab]);
+
+  async function fetchSavedBids(isPoll = false) {
+    if (!isPoll) setLoadingBids(true);
     try {
       const res = await axios.get('/api/bids');
       setSavedBids(res.data);
     } catch {
-      toast.error('Failed to load saved bids');
+      if (!isPoll) toast.error('Failed to load saved bids');
     } finally {
-      setLoadingBids(false);
+      if (!isPoll) setLoadingBids(false);
     }
   }
 
@@ -132,7 +170,11 @@ export default function BidManagement() {
         firmName: firm?.name || '',
       });
       setGenDocForm(p => ({ ...p, termsContent: res.data.formatted || p.termsContent }));
-      toast.success('T&C formatted successfully!', { id: tid });
+      if (res.data.truncated) {
+        toast.error('AI output was cut short — content may be incomplete. Please review before generating the document.', { id: tid, duration: 6000 });
+      } else {
+        toast.success('T&C formatted successfully!', { id: tid });
+      }
     } catch {
       toast.error('AI formatting failed', { id: tid });
     } finally {
@@ -201,35 +243,6 @@ export default function BidManagement() {
   return (
     <div className="space-y-5">
 
-      {/* Tab switcher */}
-      <div className={`flex gap-1 p-1 rounded-xl w-fit ${darkMode ? 'bg-gray-800' : 'bg-gray-100'}`}>
-        {([
-          { key: 'analyzer', label: 'AI Analyser',   Icon: Bot },
-          { key: 'saved',    label: 'Saved Bids',    Icon: FolderOpen },
-          { key: 'bid-docs', label: 'Bid Documents', Icon: Paperclip },
-        ] as const).map(({ key, label, Icon }) => (
-          <button
-            key={key}
-            onClick={() => setActiveTab(key)}
-            className={`flex items-center gap-2 px-5 py-2 rounded-lg text-sm font-medium transition ${
-              activeTab === key
-                ? 'bg-blue-600 text-white shadow'
-                : darkMode ? 'text-gray-400 hover:text-white' : 'text-gray-600 hover:text-gray-900'
-            }`}
-          >
-            <Icon size={15} />
-            {label}
-            {key === 'saved' && savedBids.length > 0 && (
-              <span className={`text-xs px-1.5 py-0.5 rounded-full font-semibold ${
-                activeTab === 'saved' ? 'bg-white/20 text-white' : 'bg-blue-100 text-blue-600'
-              }`}>
-                {savedBids.length}
-              </span>
-            )}
-          </button>
-        ))}
-      </div>
-
       {/* Tab contents */}
       {activeTab === 'analyzer' && (
         <BidAnalyserTab
@@ -238,7 +251,7 @@ export default function BidManagement() {
           canSeeAssignee={canSeeAssignee}
           canEditBidParams={canEditBidParams}
           setActiveTab={setActiveTab}
-          setPdfPreview={setPdfPreview}
+          setPdfPreview={openPdfInNewTab}
         />
       )}
 
@@ -249,7 +262,7 @@ export default function BidManagement() {
           loadingBids={loadingBids}
           fetchSavedBids={fetchSavedBids}
           canSeeAssignee={canSeeAssignee}
-          setPdfPreview={setPdfPreview}
+          setPdfPreview={openPdfInNewTab}
           openGenerateDocFromSavedBid={openGenerateDocFromSavedBid}
         />
       )}
@@ -448,41 +461,6 @@ export default function BidManagement() {
         </div>
       )}
 
-      {/* PDF Preview Modal */}
-      {pdfPreview && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-black/70 backdrop-blur-sm" onClick={() => setPdfPreview(null)} />
-          <div className={`relative rounded-2xl border shadow-2xl w-full max-w-5xl h-[90vh] flex flex-col overflow-hidden ${
-            darkMode ? 'bg-gray-800 border-gray-700' : 'bg-white border-gray-200'
-          }`}>
-            <div className={`px-5 py-3.5 border-b flex items-center justify-between gap-4 flex-shrink-0 ${
-              darkMode ? 'border-gray-700 bg-gray-900/40' : 'border-gray-200 bg-gray-50'
-            }`}>
-              <div className="flex items-center gap-2.5 min-w-0">
-                <FileText size={16} className="text-red-500 flex-shrink-0" />
-                <p className={`text-sm font-semibold truncate ${textPrimary}`}>{pdfPreview.name}</p>
-              </div>
-              <div className="flex items-center gap-2 flex-shrink-0">
-                <a href={pdfPreview.url} target="_blank" rel="noreferrer"
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-red-600 hover:bg-red-700 text-white transition">
-                  Open in New Tab
-                </a>
-                <a href={pdfPreview.url} download={pdfPreview.name}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition ${
-                    darkMode ? 'border-gray-600 text-gray-300 hover:bg-gray-700' : 'border-gray-200 text-gray-600 hover:bg-gray-100'
-                  }`}>
-                  Download
-                </a>
-                <button onClick={() => setPdfPreview(null)}
-                  className={`p-1.5 rounded-lg ${darkMode ? 'text-gray-400 hover:bg-gray-700' : 'text-gray-500 hover:bg-gray-200'}`}>
-                  <X size={16} />
-                </button>
-              </div>
-            </div>
-            <iframe src={pdfPreview.url} title={pdfPreview.name} className="flex-1 w-full" style={{ background: '#525659' }} />
-          </div>
-        </div>
-      )}
     </div>
   );
 }

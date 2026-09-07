@@ -17,6 +17,7 @@ export interface SavedBid {
   categoryCode?: string | null;
   buyerTerms?: string | null;
   extractedSummary?: string | null;
+  bidStatus?: string | null;
   parameters?: { id: number; parameterName: string; parameterValue: string | null }[];
   createdOn: string;
 }

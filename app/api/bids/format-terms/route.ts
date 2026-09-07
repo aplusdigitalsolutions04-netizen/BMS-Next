@@ -34,12 +34,16 @@ Formatting Instructions:
 8. Return ONLY the formatted markdown -- no preamble or explanation`,
         },
       ],
-      max_tokens: 2500,
+      max_tokens: 16000,
       temperature: 0.2,
     })
 
+    const finishReason = completion.choices[0]?.finish_reason
     const formatted = completion.choices[0]?.message?.content?.trim() || rawTerms
-    return NextResponse.json({ formatted })
+    if (finishReason === 'length') {
+      console.error('format-terms: output truncated by max_tokens limit')
+    }
+    return NextResponse.json({ formatted, truncated: finishReason === 'length' })
   } catch (error) {
     console.error('format-terms error:', error)
     return NextResponse.json({ error: 'Formatting failed' }, { status: 500 })

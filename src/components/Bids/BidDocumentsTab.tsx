@@ -6,13 +6,14 @@ import {
   UploadCloud, FileText, Loader2, Paperclip, Eye, X, Hash, Download,
   Sparkles, Edit3, Save, Bold, Italic, Underline, AlignLeft,
   AlignCenter, AlignRight, AlignJustify, Undo2, Redo2, Type, ImagePlus,
-  ExternalLink, ChevronLeft, Trash2, Clock, ShieldCheck,
+  ChevronLeft, Trash2, Clock, ShieldCheck, Search,
 } from 'lucide-react';
 import { useApp } from '../../store/AppContext';
 import toast from 'react-hot-toast';
 import { formatDate, getBidTheme } from './utils';
 import type { SavedBid } from './types';
 import ConfirmModal from '../UI/ConfirmModal';
+import Pagination from '../UI/Pagination';
 
 const FONT_FAMILIES = [
   'Arial', 'Times New Roman', 'Georgia', 'Verdana',
@@ -54,6 +55,7 @@ export default function BidDocumentsTab({ savedBids, loadingBids, openGenerateDo
   const { darkMode } = state;
   const { cardBg, textPrimary, textSecondary, inputClass } = getBidTheme(darkMode);
 
+  const [searchQuery, setSearchQuery]             = useState('');
   const [bidDocTarget, setBidDocTarget]           = useState<SavedBid | null>(null);
   const [bidDocFile, setBidDocFile]               = useState<File | null>(null);
   const [bidDocTitle, setBidDocTitle]             = useState('');
@@ -62,11 +64,11 @@ export default function BidDocumentsTab({ savedBids, loadingBids, openGenerateDo
   const [showBidUploadModal, setShowBidUploadModal] = useState(false);
   const bidDocFileRef = useRef<HTMLInputElement>(null);
 
-  // Preview / Edit / Delete for generated (T&C) documents
-  const [previewDoc, setPreviewDoc] = useState<BidDoc | null>(null);
+  // Edit / Delete for generated (T&C) documents
   const [editingDoc, setEditingDoc] = useState<BidDoc | null>(null);
   const [docToDelete, setDocToDelete] = useState<BidDoc | null>(null);
   const [iframeReady, setIframeReady] = useState(false);
+  const [docPageCount, setDocPageCount] = useState(0);
   const [savingEdit, setSavingEdit] = useState(false);
   const [fontFamily, setFontFamily] = useState('Arial');
   const [fontSize, setFontSize] = useState('12');
@@ -116,6 +118,17 @@ export default function BidDocumentsTab({ savedBids, loadingBids, openGenerateDo
     }
   }
 
+  const filteredBids = savedBids.filter(bid => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return true;
+    return bid.title.toLowerCase().includes(q) || (bid.gemOrderId ?? '').toLowerCase().includes(q);
+  });
+
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(12);
+  useEffect(() => { setCurrentPage(1); }, [searchQuery, pageSize]);
+  const paginatedBids = filteredBids.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+
   function isGenerated(doc: BidDoc) {
     return !!doc.fileName?.startsWith('generated_');
   }
@@ -133,7 +146,6 @@ export default function BidDocumentsTab({ savedBids, loadingBids, openGenerateDo
     if (!docToDelete || !bidDocTarget) return;
     try {
       await axios.delete(`/api/documents/${docToDelete.id}`);
-      if (previewDoc?.id === docToDelete.id) setPreviewDoc(null);
       toast.success('Document deleted');
       await fetchBidDocs(bidDocTarget.id);
     } catch {
@@ -203,10 +215,23 @@ export default function BidDocumentsTab({ savedBids, loadingBids, openGenerateDo
     if (!doc) return;
     doc.designMode = 'on';
     setIframeReady(true);
+
+    // The document's own pagination script splits content into .a4pg pages on its window
+    // 'load' event, which can still be finishing (large content / images) right as this
+    // iframe's load fires -- so poll briefly instead of counting only once immediately.
+    let attempts = 0;
+    const countPages = () => {
+      const count = doc.querySelectorAll('.a4pg').length;
+      setDocPageCount(count);
+      attempts++;
+      if (count <= 1 && attempts < 10) setTimeout(countPages, 200);
+    };
+    countPages();
   }
 
   function openEditor(doc: BidDoc) {
     setIframeReady(false);
+    setDocPageCount(0);
     setEditingDoc(doc);
   }
 
@@ -257,6 +282,29 @@ export default function BidDocumentsTab({ savedBids, loadingBids, openGenerateDo
             </div>
           </div>
 
+          {!loadingBids && savedBids.length > 0 && (
+            <div className="relative max-w-md">
+              <Search size={16} className={`absolute left-3.5 top-1/2 -translate-y-1/2 ${textSecondary}`} />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={e => setSearchQuery(e.target.value)}
+                placeholder="Search bids by title or GEM order ID..."
+                className={`w-full pl-10 pr-9 py-2.5 rounded-xl border text-sm outline-none transition ${
+                  darkMode ? 'bg-gray-800 border-gray-700 text-gray-100 placeholder-gray-500 focus:border-emerald-500' : 'bg-white border-gray-200 text-gray-900 placeholder-gray-400 focus:border-emerald-400'
+                }`}
+              />
+              {searchQuery && (
+                <button
+                  onClick={() => setSearchQuery('')}
+                  className={`absolute right-3 top-1/2 -translate-y-1/2 p-0.5 rounded-md ${darkMode ? 'text-gray-500 hover:text-gray-300' : 'text-gray-400 hover:text-gray-600'}`}
+                >
+                  <X size={14} />
+                </button>
+              )}
+            </div>
+          )}
+
           {loadingBids ? (
             <div className="flex items-center justify-center py-16 gap-3">
               <Loader2 size={22} className="animate-spin text-blue-500" />
@@ -268,9 +316,15 @@ export default function BidDocumentsTab({ savedBids, loadingBids, openGenerateDo
               <p className={`text-lg font-medium ${textPrimary}`}>No saved bids found</p>
               <p className={`text-sm mt-1 ${textSecondary}`}>Analyse a bid PDF from the AI Analyser tab and save it first</p>
             </div>
+          ) : filteredBids.length === 0 ? (
+            <div className={`${cardBg} rounded-2xl border p-12 text-center`}>
+              <Search size={48} className={`mx-auto mb-3 ${darkMode ? 'text-gray-600' : 'text-gray-300'}`} />
+              <p className={`text-lg font-medium ${textPrimary}`}>No bids match your search</p>
+              <p className={`text-sm mt-1 ${textSecondary}`}>Try a different title or GEM order ID</p>
+            </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-              {savedBids.map(bid => {
+              {paginatedBids.map(bid => {
                 const docCount = bidDocs[bid.id]?.length ?? null;
                 return (
                   <div
@@ -311,6 +365,20 @@ export default function BidDocumentsTab({ savedBids, loadingBids, openGenerateDo
                   </div>
                 );
               })}
+            </div>
+          )}
+          {filteredBids.length > 0 && (
+            <div className={`${cardBg} rounded-2xl border`}>
+              <Pagination
+                currentPage={currentPage}
+                setCurrentPage={setCurrentPage}
+                pageSize={pageSize}
+                setPageSize={setPageSize}
+                totalItems={filteredBids.length}
+                darkMode={darkMode}
+                itemLabel="bids"
+                pageSizeOptions={[12, 24, 48, 96]}
+              />
             </div>
           )}
         </>
@@ -405,7 +473,7 @@ export default function BidDocumentsTab({ savedBids, loadingBids, openGenerateDo
                       <div className="flex items-center gap-1.5 flex-shrink-0">
                         {generated ? (
                           <>
-                            <button onClick={() => setPreviewDoc(doc)} title="Preview"
+                            <button onClick={() => window.open(fileUrl(doc), '_blank', 'noopener,noreferrer')} title="Preview"
                               className={`p-2 rounded-xl transition ${darkMode ? 'bg-gray-600 hover:bg-gray-500 text-white' : 'bg-white hover:bg-blue-50 text-blue-600 border border-gray-200'}`}>
                               <Eye size={15} />
                             </button>
@@ -617,7 +685,10 @@ export default function BidDocumentsTab({ savedBids, loadingBids, openGenerateDo
               </div>
 
               <div className="px-4 py-1.5 bg-gray-900 border-b border-gray-700 flex items-center justify-between flex-shrink-0">
-                <span className="text-xs text-gray-500">Click any text in the document to edit it. Select text, then use toolbar to change font, size, or color.</span>
+                <span className="text-xs text-gray-500">
+                  Click any text in the document to edit it. Select text, then use toolbar to change font, size, or color.
+                  {iframeReady && docPageCount > 1 && <span className="text-blue-400"> — {docPageCount} pages, scroll down to see all of them.</span>}
+                </span>
                 <span className="text-xs text-gray-600">{editingDoc.title}</span>
               </div>
 
@@ -633,36 +704,6 @@ export default function BidDocumentsTab({ savedBids, loadingBids, openGenerateDo
                 onLoad={handleIframeLoad}
                 className={`flex-1 w-full bg-gray-200 ${iframeReady ? '' : 'hidden'}`}
               />
-            </div>
-          )}
-
-          {/* Preview Modal */}
-          {previewDoc && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-              <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setPreviewDoc(null)} />
-              <div className={`relative rounded-2xl border shadow-2xl w-full max-w-4xl h-[88vh] flex flex-col overflow-hidden ${
-                darkMode ? 'bg-gray-800 border-gray-700' : 'bg-white border-gray-200'
-              }`}>
-                <div className={`px-5 py-3.5 border-b flex items-center justify-between gap-4 flex-shrink-0 ${
-                  darkMode ? 'border-gray-700 bg-gray-900/40' : 'border-gray-200 bg-gray-50'
-                }`}>
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <FileText size={16} className="text-violet-500 flex-shrink-0" />
-                    <p className={`text-sm font-semibold truncate ${textPrimary}`}>{previewDoc.title}</p>
-                  </div>
-                  <div className="flex items-center gap-2 flex-shrink-0">
-                    <a href={fileUrl(previewDoc)} target="_blank" rel="noreferrer"
-                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-violet-600 hover:bg-violet-700 text-white transition">
-                      <ExternalLink size={12} /> Open / Print
-                    </a>
-                    <button onClick={() => setPreviewDoc(null)}
-                      className={`p-1.5 rounded-lg ${darkMode ? 'text-gray-400 hover:bg-gray-700' : 'text-gray-500 hover:bg-gray-200'}`}>
-                      <X size={16} />
-                    </button>
-                  </div>
-                </div>
-                <iframe src={fileUrl(previewDoc)} title={previewDoc.title} className="flex-1 w-full bg-white" />
-              </div>
             </div>
           )}
 

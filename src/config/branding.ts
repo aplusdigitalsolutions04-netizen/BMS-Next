@@ -1,20 +1,20 @@
 // ════════════════════════════════════════════════════════════════
-//  BRANDING CONFIG  —  yahan sab kuch change karo
-//  Server restart ke baad changes reflect honge.
+//  BRANDING CONFIG  —  change everything here
+//  Changes take effect after a server restart.
 // ════════════════════════════════════════════════════════════════
 
 const branding = {
 
   // ── App Identity ─────────────────────────────────────────────
-  // Sidebar, login card, browser tab mein dikhega
-  appName: 'APDS-BMS',
+  // Shown in sidebar, login card, browser tab
+  appName: 'BMS-APDS',
 
-  // Logo: public/ folder mein file rakho, phir path do
+  // Logo: put the file in the public/ folder, then give its path
   //   '/aplus.png'  →  public/aplus.png    ← RECOMMENDED
-  //   null          →  initials badge dikhega
+  //   null          →  shows an initials badge instead
   logoPath: '/aplus.png' as string | null,
 
-  // Browser tab icon (favicon): public/ folder mein file rakho
+  // Browser tab icon (favicon): put the file in the public/ folder
   //   '/favicon.png'  →  public/favicon.png
   //   null            →  default favicon
   faviconPath: '/Apluslogo.jpeg' as string | null,
@@ -24,17 +24,17 @@ const branding = {
   searchPlaceholder: 'Search firms, documents, tags...',
 
   // ── Login Page ───────────────────────────────────────────────
-  // Headline ke upar chhoti line
+  // Small line above the headline
   loginBadge: 'Bid & Document Management Portal',
 
-  // Main headline — 3 parts mein:
+  // Main headline — made up of 3 parts:
   //   "[loginHeadlinePre] [loginHeadlineAccent] [loginHeadlinePost]"
-  //   Accent word brand color mein dikhega
+  //   The accent word is shown in the brand color
   loginHeadlinePre:    'One Platform for',
   loginHeadlineAccent: 'Bids,',
   loginHeadlinePost:   'Documents & Compliance.',
 
-  // Feature list (left side, checkmarks ke saath)
+  // Feature list (left side, with checkmarks)
   loginFeatures: [
     'AI-powered bid analysis from PDF',
     'Multi-firm document management',
@@ -44,23 +44,23 @@ const branding = {
     'Audit trail for all actions',
   ],
 
-  // Badge chips (feature ke neeche chhote labels)
+  // Badge chips (small labels below the features)
   loginChips: [
     'AI ANALYSIS',
     'RBAC ENABLED',
     'SMART ALERTS',
-    
+
   ],
 
   // ── Brand Colors ─────────────────────────────────────────────
-  // Hex color — buttons, icons, highlights mein use hoga
-  // Koi bhi hex color dal sakte ho:
+  // Hex color — used for buttons, icons, highlights
+  // You can use any hex color:
   //   '#10b981'  →  green (emerald)
   //   '#2563eb'  →  blue
   //   '#7c3aed'  →  purple
   //   '#dc2626'  →  red
   accentColor: '#10b981',   // main color  (default: emerald)
-  accentDark:  '#059669',   // hover color (thoda dark)
+  accentDark:  '#059669',   // hover color (slightly darker)
   accentLight: '#d1fae5',   // light bg
 
 }

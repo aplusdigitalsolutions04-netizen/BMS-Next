@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { query } from '@/lib/db'
-import { saveUploadedFile } from '@/lib/uploads'
+import { saveUploadedFile, getFirmName } from '@/lib/uploads'
 
 export async function PUT(
   req: NextRequest,
@@ -22,7 +22,8 @@ export async function PUT(
     const setValues: unknown[] = [firmId || null, name, content || null, isActive ? 1 : 0]
 
     if (headerFile && headerFile.size > 0) {
-      const saved = await saveUploadedFile(headerFile, 'headerFile')
+      const companyName = await getFirmName(firmId)
+      const saved = await saveUploadedFile(headerFile, 'headerFile', { folder: 'template', companyName })
       setParts.push('headerFileName=?', 'headerFilePath=?')
       setValues.push(saved.fileName, saved.filePath)
     } else if (removeHeader === 'true') {
