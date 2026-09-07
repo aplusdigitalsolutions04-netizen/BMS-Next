@@ -84,8 +84,8 @@ export default function SpreadsheetDashboard() {
       setShowNewModal(false);
       setNewName('');
       setActiveSheetId(res.data.id);
-    } catch {
-      toast.error('Failed to create workbook');
+    } catch (e) {
+      toast.error(axios.isAxiosError(e) && e.response?.data?.error ? e.response.data.error : 'Failed to create workbook');
     } finally {
       setCreating(false);
     }

@@ -28,10 +28,11 @@ export async function POST(req: NextRequest) {
     }
 
     const id = crypto.randomUUID()
+    // sp_direct_link_create (see lib/sql/procedures.sql) rejects the insert if a non-deleted
+    // entry already has this Catalog ID (trimmed, case-insensitive) -- skipped entirely when
+    // no catalogId is given, since it's optional.
     await query(
-      `INSERT INTO direct_link
-        (id, entryDate, productName, link, catalogId, itemCategoryCode, maxAvailableQty, minConsigneeQty, mrp, offerPrice, firm, firmId, sellerLocation, taggedLocations, client, clientCode, cartingStatus, cartingDate, orderStatus, createdBy, isDeleted)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+      `CALL sp_direct_link_create(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         id,
         entryDate || new Date().toISOString().slice(0, 10),
@@ -60,6 +61,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(entry, { status: 201 })
   } catch (error) {
     console.error('POST /api/direct-links error:', error)
-    return NextResponse.json({ error: 'Failed to create direct link entry' }, { status: 500 })
+    const message = (error as { sqlMessage?: string })?.sqlMessage
+    return NextResponse.json({ error: message || 'Failed to create direct link entry' }, { status: message ? 400 : 500 })
   }
 }

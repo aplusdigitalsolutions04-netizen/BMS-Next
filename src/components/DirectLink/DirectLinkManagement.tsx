@@ -262,8 +262,8 @@ export default function DirectLinkManagement() {
       }
       setShowForm(false);
       fetchEntries();
-    } catch {
-      toast.error('Failed to save entry');
+    } catch (e) {
+      toast.error(axios.isAxiosError(e) && e.response?.data?.error ? e.response.data.error : 'Failed to save entry');
     } finally {
       setSaving(false);
     }
