@@ -8,7 +8,7 @@ import type {
   ExpiryAlert, DashboardStats, ViewMode, BidTemplate, MasterGroup
 } from '../types';
 
-interface AppState {
+export interface AppState {
   currentView: ViewMode;
   currentUser: User;
   darkMode: boolean;

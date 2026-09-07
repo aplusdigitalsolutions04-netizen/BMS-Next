@@ -1,6 +1,7 @@
 'use client'
 
 import { useApp } from '../../store/AppContext';
+import { useRouter } from 'next/navigation';
 import { useState, useEffect, useRef, useMemo } from 'react';
 import axios from 'axios';
 import {
@@ -93,12 +94,10 @@ interface SavedBid {
 
 //  Main Dashboard 
 export default function Dashboard() {
-  const { state, dispatch } = useApp();
+  const { state } = useApp();
   const { darkMode, firms, documents, expiryAlerts, auditLogs } = state;
-
-  // Navigate helper — updates both state and URL
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const navigate = (view: string) => { dispatch({ type: 'SET_VIEW', payload: view as any }); window.history.pushState(null, '', `/${view}`); };
+  const router = useRouter();
+  const navigate = (view: string) => router.push(`/${view}`);
 
   const [selectedFirmId, setSelectedFirmId] = useState<string>('all');
   const [firmDropdownOpen, setFirmDropdownOpen] = useState(false);

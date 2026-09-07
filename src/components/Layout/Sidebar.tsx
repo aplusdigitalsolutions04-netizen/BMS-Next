@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { useApp } from '../../store/AppContext';
 import type { ViewMode } from '../../types';
 import branding from '../../config/branding';
@@ -44,16 +45,14 @@ export default function Sidebar() {
   const { state, dispatch } = useApp();
   const { currentView, sidebarOpen, darkMode, notifications } = state;
   const unreadCount = notifications.filter(n => !n.isRead).length;
+  const router = useRouter();
 
-  // "Bid Documents" and "Saved Bids" each have their own sidebar entry, but they're really
-  // tabs inside the "Bids" page (BidManagement) rather than separate routes -- landing there
-  // directly means pre-selecting that tab (same mechanism the Dashboard's "Saved Bids" card
-  // uses) and then navigating to the "bids" view underneath it. "AI Analyser" (id 'bids')
-  // needs the flag cleared explicitly, otherwise a stale flag from a previous visit to one
-  // of the other two tabs would override it.
+  // Every entry (including "AI Analyser" / "Saved Bids" / "Bid Documents", which share the
+  // BidManagement component across three real routes) is a real Next.js page now, so a plain
+  // router.push is all navigation needs -- state.currentView stays in sync via the pathname
+  // watcher in app/(app)/layout.tsx.
   function navigateTo(id: string) {
-    dispatch({ type: 'SET_VIEW', payload: id as any });
-    window.history.pushState(null, '', `/${id}`);
+    router.push(`/${id}`);
   }
 
   const sections = ['Main', 'Firm', 'Bid', 'DirectLink', 'Sheets', 'Masters', 'Admin', 'Standalone', 'System'];

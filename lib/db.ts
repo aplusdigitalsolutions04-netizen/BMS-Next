@@ -14,41 +14,45 @@ function parseDbUrl(url: string) {
 // In Next.js dev mode, editing any file that imports this module makes webpack re-evaluate
 // it on the next request, which would otherwise call mysql.createPool() again and leak the
 // previous pool's connections. Stashing the pool on `global` survives that module reload so
-// dev-server hot-reloading reuses the same pool instead of piling up new ones.
+// dev-server hot-reloading reuses the same pool instead of piling up new ones. In production
+// the module is only evaluated once per process anyway, but it's stashed there too so a single
+// module-level variable isn't the only thing keeping it alive.
 const globalForDb = global as unknown as { __mysqlPool?: mysql.Pool }
 
-const isNewPool = !globalForDb.__mysqlPool
-const pool = globalForDb.__mysqlPool ?? mysql.createPool({
-  ...parseDbUrl(process.env.DATABASE_URL!),
-  waitForConnections: true,
-  connectionLimit: 10,
-})
+// Deferred until first actual query (not evaluated at module load) -- Next.js's build-time
+// "collecting page data" step imports every API route module just to inspect it, which would
+// otherwise crash the whole build the moment DATABASE_URL is missing from the deployment
+// platform's environment variables, instead of failing at runtime with a clear message.
+function getPool(): mysql.Pool {
+  if (globalForDb.__mysqlPool) return globalForDb.__mysqlPool
 
-if (process.env.NODE_ENV !== 'production') {
-  globalForDb.__mysqlPool = pool
-}
+  if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is not set')
+  const pool = mysql.createPool({
+    ...parseDbUrl(process.env.DATABASE_URL),
+    waitForConnections: true,
+    connectionLimit: 10,
+  })
 
-// mysql2 pools can develop a connection-level problem in the background (the DB host
-// silently dropping an idle connection, a network blip, etc.) that never surfaces as a
-// normal query error -- it only shows up here. Without this listener that failure mode is
-// invisible: queries start throwing generic errors with no indication *why*, and nothing
-// in the terminal explains it. Logging it here means the real cause is always on record.
-// mysql2's promise-wrapped Pool does emit 'error' at runtime, but its type declarations
-// only list 'connection'/'acquire'/'release'/'enqueue' -- so this needs an EventEmitter
-// cast to register the listener without a bogus type error.
-// Only attach this once per actual pool (isNewPool), not on every hot-reload re-evaluation
-// of this module -- otherwise listeners pile up on the same reused pool and Node eventually
-// warns about (and risks) a memory leak.
-if (isNewPool) {
+  // mysql2 pools can develop a connection-level problem in the background (the DB host
+  // silently dropping an idle connection, a network blip, etc.) that never surfaces as a
+  // normal query error -- it only shows up here. Without this listener that failure mode is
+  // invisible: queries start throwing generic errors with no indication *why*, and nothing
+  // in the terminal explains it. Logging it here means the real cause is always on record.
+  // mysql2's promise-wrapped Pool does emit 'error' at runtime, but its type declarations
+  // only list 'connection'/'acquire'/'release'/'enqueue' -- so this needs an EventEmitter
+  // cast to register the listener without a bogus type error.
   ;(pool as unknown as import('events').EventEmitter).on('error', (err: { code?: string; message?: string }) => {
     console.error('[mysql pool error]', err.code, err.message)
   })
+
+  globalForDb.__mysqlPool = pool
+  return pool
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function query<T = unknown>(sql: string, params?: any[]): Promise<T[]> {
   try {
-    const [rows] = await pool.execute(sql, params)
+    const [rows] = await getPool().execute(sql, params)
     return rows as T[]
   } catch (err) {
     const e = err as { code?: string; errno?: number; sqlMessage?: string; message?: string }
@@ -66,7 +70,7 @@ export async function withTransaction<T>(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   fn: (exec: (sql: string, params?: any[]) => Promise<void>) => Promise<T>
 ): Promise<T> {
-  const connection = await pool.getConnection()
+  const connection = await getPool().getConnection()
   try {
     await connection.beginTransaction()
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -164,7 +168,7 @@ async function ensureTables() {
 
   for (const stmt of tables) {
     try {
-      await pool.execute(stmt);
+      await getPool().execute(stmt);
     } catch (e: any) {
       console.error('Error creating table:', e.message);
     }
@@ -224,7 +228,7 @@ async function ensureColumns() {
 
   for (const query of alters) {
     try {
-      await pool.execute(query);
+      await getPool().execute(query);
       console.log(`Successfully executed: ${query}`);
     } catch (e: any) {
       if (e.code !== 'ER_DUP_FIELDNAME') {
@@ -245,7 +249,7 @@ async function ensureSeedData() {
   ];
   for (const [code, name, description] of groups) {
     try {
-      await pool.execute(
+      await getPool().execute(
         `INSERT IGNORE INTO mastergroup (code, name, description, isActive) VALUES (?, ?, ?, 1)`,
         [code, name, description]
       );
@@ -262,7 +266,7 @@ async function ensureSeedData() {
   ];
   for (const [code, value, sortOrder] of bidStatuses) {
     try {
-      await pool.execute(
+      await getPool().execute(
         `INSERT INTO masterdata (code, groupCode, value, sortOrder, isDeleted) VALUES (?, 'BID_STATUS', ?, ?, 0)
          ON DUPLICATE KEY UPDATE value = VALUES(value), sortOrder = VALUES(sortOrder), isDeleted = 0`,
         [code, value, sortOrder]
@@ -274,15 +278,15 @@ async function ensureSeedData() {
   // Replaced the old PENDING/WON/LOST set with the GeM evaluation-stage statuses above --
   // soft-delete any leftover old codes so they stop showing up as selectable options.
   try {
-    await pool.execute(
+    await getPool().execute(
       `UPDATE masterdata SET isDeleted = 1 WHERE groupCode = 'BID_STATUS' AND code IN ('PENDING', 'WON', 'LOST')`
     )
     // Carry existing bids forward onto the new statuses: WON maps to the final "Awarded"
     // stage. PENDING/LOST have no real equivalent stage, so leave those (and bids that
     // never had a status) unset -- the UI shows a neutral "Select Status" placeholder
     // rather than silently assuming the first evaluation stage.
-    await pool.execute(`UPDATE biddocument SET bidStatus = 'BID_RA_AWARDED' WHERE bidStatus = 'WON'`)
-    await pool.execute(`UPDATE biddocument SET bidStatus = NULL WHERE bidStatus IN ('PENDING', 'LOST')`)
+    await getPool().execute(`UPDATE biddocument SET bidStatus = 'BID_RA_AWARDED' WHERE bidStatus = 'WON'`)
+    await getPool().execute(`UPDATE biddocument SET bidStatus = NULL WHERE bidStatus IN ('PENDING', 'LOST')`)
   } catch (e: any) {
     console.error('Error migrating old BID_STATUS values:', e.message)
   }
@@ -304,8 +308,15 @@ export async function getBidStatusCodes(): Promise<string[]> {
 // moment. A request touching a table mid-ALTER could then get a transient, irreproducible
 // error (the same query always succeeds when re-run standalone afterwards) -- this was the
 // most likely cause of the random, hard-to-reproduce 500s seen on unrelated routes.
+// Only kick this off when DATABASE_URL is actually present -- e.g. during a deployment
+// platform's build-time "collecting page data" step, which imports every route module
+// (this one transitively included) without the runtime environment variables set yet.
+// Running it unconditionally would call getPool() immediately at import time and crash
+// the whole build the instant DATABASE_URL is missing.
 const globalForInit = global as unknown as { __dbInitPromise?: Promise<void> }
-globalForInit.__dbInitPromise ??= ensureTables().then(() => ensureColumns()).then(() => ensureSeedData())
-globalForInit.__dbInitPromise.catch((err) => console.error('[db init] startup migration failed:', err))
+if (process.env.DATABASE_URL) {
+  globalForInit.__dbInitPromise ??= ensureTables().then(() => ensureColumns()).then(() => ensureSeedData())
+  globalForInit.__dbInitPromise.catch((err) => console.error('[db init] startup migration failed:', err))
+}
 
-export default pool
+export default getPool

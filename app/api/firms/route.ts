@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { query } from '@/lib/db'
-import pool from '@/lib/db'
+import getPool from '@/lib/db'
 import { dispatchNotification } from '@/lib/email'
 
 export async function GET() {
@@ -57,7 +57,7 @@ export async function POST(req: NextRequest) {
     } = body
 
     const id = crypto.randomUUID()
-    const conn = await pool.getConnection()
+    const conn = await getPool().getConnection()
     await conn.beginTransaction()
     try {
       await conn.execute(

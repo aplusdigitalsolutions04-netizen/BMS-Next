@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useEffect } from 'react';
+import { useRouter } from 'next/navigation';
 import { useApp } from '../../store/AppContext';
 import { Database, Shield, Bell, Palette, Globe, Save, HardDrive, SlidersHorizontal } from 'lucide-react';
 import axios from 'axios';
@@ -14,6 +15,7 @@ const viewToTab = (v: string): 'general' | 'notifications' | 'google-drive' =>
 export default function Settings() {
   const { state, dispatch } = useApp();
   const { darkMode, systemSettings, alertConfig } = state;
+  const router = useRouter();
 
   // "Settings" has its own sidebar entry, but Notifications and Google Drive are just tabs
   // inside it -- same pattern as the Bids page's tabs (see BidManagement.tsx): the tab is
@@ -31,10 +33,7 @@ export default function Settings() {
   function setActiveTab(tab: 'general' | 'notifications' | 'google-drive') {
     setActiveTabState(tab);
     const view = tab === 'general' ? 'settings' : tab;
-    if (state.currentView !== view) {
-      dispatch({ type: 'SET_VIEW', payload: view as any });
-      window.history.pushState(null, '', `/${view}`);
-    }
+    if (state.currentView !== view) router.push(`/${view}`);
   }
 
   const [form, setForm] = useState(systemSettings || {});

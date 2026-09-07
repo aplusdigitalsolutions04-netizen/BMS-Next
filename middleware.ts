@@ -6,23 +6,13 @@ import { verifyToken } from '@/lib/jwt'
 // Authorization header the way fetch/axios calls do.
 const PUBLIC_API_ROUTES = ['/api/users/login', '/api/google-drive/authorize']
 
-// The app has exactly one real page route ("/") -- every other view (/sheets, /bids,
-// /firms, ...) exists only as a client-side `pushState` URL for shareable links, handled
-// entirely inside app/page.tsx. These are the paths that DO have their own real route/handler
-// and must be left alone; everything else gets rewritten back to "/" below so that a hard
-// reload (or a dev-mode Fast Refresh that forces one) on e.g. /sheets serves the app instead
-// of 404ing.
-const REAL_PAGE_PREFIXES = ['/uploads', '/privacy-policy', '/terms-of-service', '/auth', '/share']
-
 export async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl
 
-  if (!pathname.startsWith('/api/')) {
-    if (pathname !== '/' && !REAL_PAGE_PREFIXES.some((p) => pathname.startsWith(p))) {
-      return NextResponse.rewrite(new URL('/', req.url))
-    }
-    return NextResponse.next()
-  }
+  // Only guard /api/* routes -- every view now has its own real page route under
+  // app/(app)/, so a hard reload on any of them is served directly by Next.js and no
+  // longer needs a client-only-URL fallback rewrite here.
+  if (!pathname.startsWith('/api/')) return NextResponse.next()
 
   // Allow public routes through
   if (PUBLIC_API_ROUTES.some((r) => pathname === r)) return NextResponse.next()
@@ -69,7 +59,5 @@ export async function middleware(req: NextRequest) {
 }
 
 export const config = {
-  // Runs on every request except static assets, so the SPA-fallback rewrite above can catch
-  // a hard reload on any client-only view path, in addition to guarding /api/*.
-  matcher: '/((?!_next/static|_next/image|favicon.ico).*)',
+  matcher: '/api/:path*',
 }

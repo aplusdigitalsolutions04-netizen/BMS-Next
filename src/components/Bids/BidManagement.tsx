@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
+import { useRouter } from 'next/navigation';
 import { FileText, X, Loader2, Sparkles, UploadCloud } from 'lucide-react';
 import { useApp } from '../../store/AppContext';
 import toast from 'react-hot-toast';
@@ -14,6 +15,7 @@ import type { SavedBid } from './types';
 export default function BidManagement() {
   const { state, dispatch } = useApp();
   const { darkMode } = state;
+  const router = useRouter();
   const { cardBg, textPrimary, textSecondary, divider, inputClass } = getBidTheme(darkMode);
 
   const viewToTab = (v: string): 'analyzer' | 'saved' | 'bid-docs' =>
@@ -32,10 +34,7 @@ export default function BidManagement() {
   function setActiveTab(tab: 'analyzer' | 'saved' | 'bid-docs') {
     setActiveTabState(tab);
     const view = tab === 'saved' ? 'saved-bids' : tab === 'bid-docs' ? 'bid-docs' : 'bids';
-    if (state.currentView !== view) {
-      dispatch({ type: 'SET_VIEW', payload: view as any });
-      window.history.pushState(null, '', `/${view}`);
-    }
+    if (state.currentView !== view) router.push(`/${view}`);
   }
 
   // Shared state

@@ -1,35 +1,16 @@
 'use client'
 
-import { AppProvider, useApp } from '@/src/store/AppContext'
-import Sidebar from '@/src/components/Layout/Sidebar'
-import Header from '@/src/components/Layout/Header'
-import Dashboard from '@/src/components/Dashboard/Dashboard'
-import FirmManagement from '@/src/components/Firms/FirmManagement'
-import DocumentManagement from '@/src/components/Documents/DocumentManagement'
-import MasterManager from '@/src/components/Masters/MasterManager'
-import ExpiryManagement from '@/src/components/Expiry/ExpiryManagement'
-import AdvancedSearch from '@/src/components/Search/AdvancedSearch'
-import AuditTrail from '@/src/components/Audit/AuditTrail'
-import Reports from '@/src/components/Reports/Reports'
-import UserManagement from '@/src/components/Users/UserManagement'
-import RoleManagement from '@/src/components/Roles/RoleManagement'
-import Settings from '@/src/components/Settings/Settings'
-import Profile from '@/src/components/Users/Profile'
-import BidManagement from '@/src/components/Bids/BidManagement'
-import TemplateManagement from '@/src/components/Templates/TemplateManagement'
-import ApprovalsManagement from '@/src/components/Approvals/ApprovalsManagement'
-import SpreadsheetDashboard from '@/src/components/Sheets/SpreadsheetDashboard'
-import DirectLinkManagement from '@/src/components/DirectLink/DirectLinkManagement'
+import { useApp } from '@/src/store/AppContext'
 import { useState, useEffect } from 'react'
-import { usePathname } from 'next/navigation'
+import { useRouter } from 'next/navigation'
 import axios from 'axios'
 import { logAudit } from '@/src/utils/auditLogger'
 import { FileText, Shield, Check, Bot, Bell, Loader2 } from 'lucide-react'
 import branding from '@/src/config/branding'
-import toast from 'react-hot-toast'
 
 function LoginScreen() {
   const { state, dispatch } = useApp()
+  const router = useRouter()
   const [username, setUsername] = useState('admin')
   const [password, setPassword] = useState('password123')
   const [error, setError] = useState('')
@@ -47,7 +28,7 @@ function LoginScreen() {
       }
       const user = { ...data, roleId: data.roleCode }
       dispatch({ type: 'LOGIN', payload: user })
-      window.history.pushState(null, '', '/dashboard')
+      router.push('/dashboard')
       await logAudit(
         {
           userId: user.id,
@@ -220,26 +201,16 @@ function LoginScreen() {
   )
 }
 
-const VALID_VIEWS = [
-  'dashboard', 'firms', 'documents', 'bids', 'saved-bids', 'bid-docs', 'templates', 'sheets', 'direct-link',
-  'search', 'expiry', 'categories', 'departments', 'tags', 'statuses', 'firm-types', 'bid-categories', 'item-categories', 'clients',
-  'users', 'roles', 'approvals', 'audit', 'reports', 'notifications', 'settings', 'profile', 'google-drive',
-]
+// The root route: shows the login screen when signed out, otherwise immediately hands off
+// to the real /dashboard route (every other view now has its own real page under app/(app)).
+export default function Page() {
+  const { state } = useApp()
+  const { isAuthenticated, isHydrated } = state
+  const router = useRouter()
 
-function AppContent() {
-  const { state, dispatch } = useApp()
-  const { currentView, darkMode, isAuthenticated, isHydrated, isDataLoading } = state
-  const pathname = usePathname()
-
-  // Sync view from URL — handles direct URL access (/firms), refresh, browser back/forward
   useEffect(() => {
-    if (!isHydrated || !isAuthenticated) return
-    const view = pathname.replace(/^\//, '').split('/')[0]
-    if (view && VALID_VIEWS.includes(view) && view !== currentView) {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      dispatch({ type: 'SET_VIEW', payload: view as any })
-    }
-  }, [pathname, isAuthenticated, isHydrated])
+    if (isHydrated && isAuthenticated) router.replace('/dashboard')
+  }, [isHydrated, isAuthenticated])
 
   if (!isHydrated) {
     return (
@@ -249,258 +220,6 @@ function AppContent() {
     )
   }
 
-  if (!isAuthenticated) return <LoginScreen />
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  async function handleMasterUpdate(
-    action: 'add' | 'update' | 'delete',
-    groupCode: string,
-    itemOrId: any
-  ) {
-    try {
-      if (action === 'add') {
-        const item = itemOrId as Record<string, unknown>
-        const payload = {
-          code: item.id,
-          value: item.name,
-          metadata: JSON.stringify({ description: item.description, color: item.color }),
-        }
-        await axios.post(`/api/master/${groupCode}`, payload)
-      } else if (action === 'update') {
-        const item = itemOrId as Record<string, unknown>
-        const payload = {
-          value: item.name,
-          metadata: JSON.stringify({ description: item.description, color: item.color }),
-        }
-        await axios.put(`/api/master/${groupCode}/${item.id}`, payload)
-      } else if (action === 'delete') {
-        await axios.delete(`/api/master/${groupCode}/${itemOrId}`)
-      }
-
-      const masterRes = await axios.get('/api/master')
-      dispatch({ type: 'SET_MASTER_GROUPS', payload: masterRes.data })
-
-      const parseMasterData = (code: string) => {
-        const group = masterRes.data.find((g: { code: string }) => g.code === code)
-        return group
-          ? group.masterData.map((r: { code: string; value: string; metadata?: string; isActive: boolean }) => {
-              let meta: Record<string, string> = {}
-              try {
-                if (r.metadata) meta = JSON.parse(r.metadata)
-              } catch {}
-              return {
-                id: r.code,
-                name: r.value,
-                description: meta.description || '',
-                color: meta.color || undefined,
-                isActive: r.isActive,
-                isDeleted: false,
-                createdOn: '',
-              }
-            })
-          : []
-      }
-
-      dispatch({ type: 'SET_CATEGORIES', payload: parseMasterData('DOC_CATEGORY') })
-      dispatch({ type: 'SET_DEPARTMENTS', payload: parseMasterData('DOC_DEPARTMENT') })
-      dispatch({ type: 'SET_STATUSES', payload: parseMasterData('DOC_STATUS') })
-      dispatch({ type: 'SET_TAGS', payload: parseMasterData('DOC_TAG') })
-      dispatch({ type: 'SET_FIRM_TYPES', payload: parseMasterData('FIRM_TYPE') })
-      dispatch({ type: 'SET_BID_CATEGORIES', payload: parseMasterData('BID_CATEGORY') })
-      dispatch({ type: 'SET_ITEM_CATEGORIES', payload: parseMasterData('ITEM_CATEGORY') })
-      dispatch({ type: 'SET_CLIENTS', payload: parseMasterData('CLIENT') })
-
-      toast.success('Successfully saved')
-    } catch {
-      toast.error('Failed to save')
-    }
-  }
-
-  function hasTabAccess(tabId: string): boolean {
-    const user = state.currentUser;
-    if (!user) return false;
-    if (user.roleId === 'ADMIN') return true;
-    if (user.customPermissions) {
-      try { return JSON.parse(user.customPermissions).includes(`tab:${tabId}`); } catch {}
-    }
-    const role = state.roles.find(r => r.id === user.roleId);
-    return role?.permissions.includes(`tab:${tabId}`) ?? false;
-  }
-
-  function renderView() {
-    // If user doesn't have access to current view, show dashboard
-    if (currentView !== 'dashboard' && currentView !== 'profile' && state.currentUser?.roleId !== 'ADMIN') {
-      if (!hasTabAccess(currentView)) return <Dashboard />;
-    }
-    switch (currentView) {
-      case 'dashboard':
-        return <Dashboard />
-      case 'firms':
-        return <FirmManagement />
-      case 'documents':
-        return <DocumentManagement />
-      case 'categories':
-        return (
-          <MasterManager
-            title="Document Categories"
-            description="Manage document categories like GST, PAN, Agreements, etc."
-            items={state.categories}
-            onAdd={(item) => handleMasterUpdate('add', 'DOC_CATEGORY', item)}
-            onUpdate={(item) => handleMasterUpdate('update', 'DOC_CATEGORY', item)}
-            onDelete={(id) => handleMasterUpdate('delete', 'DOC_CATEGORY', id)}
-            showDescription
-          />
-        )
-      case 'departments':
-        return (
-          <MasterManager
-            title="Departments"
-            description="Manage organizational departments"
-            items={state.departments}
-            onAdd={(item) => handleMasterUpdate('add', 'DOC_DEPARTMENT', item)}
-            onUpdate={(item) => handleMasterUpdate('update', 'DOC_DEPARTMENT', item)}
-            onDelete={(id) => handleMasterUpdate('delete', 'DOC_DEPARTMENT', id)}
-            showDescription
-          />
-        )
-      case 'tags':
-        return (
-          <MasterManager
-            title="Tag Master"
-            description="Manage reusable document tags"
-            items={state.tags}
-            onAdd={(item) => handleMasterUpdate('add', 'DOC_TAG', item)}
-            onUpdate={(item) => handleMasterUpdate('update', 'DOC_TAG', item)}
-            onDelete={(id) => handleMasterUpdate('delete', 'DOC_TAG', id)}
-            showColor
-            showDescription={false}
-          />
-        )
-      case 'statuses':
-        return (
-          <MasterManager
-            title="Document Statuses"
-            description="Manage document status types"
-            items={state.statuses}
-            onAdd={(item) => handleMasterUpdate('add', 'DOC_STATUS', item)}
-            onUpdate={(item) => handleMasterUpdate('update', 'DOC_STATUS', item)}
-            onDelete={(id) => handleMasterUpdate('delete', 'DOC_STATUS', id)}
-            showColor
-            showDescription={false}
-          />
-        )
-      case 'firm-types':
-        return (
-          <MasterManager
-            title="Firm Type Master"
-            description="Manage firm types — Proprietorship, LLP, Pvt Ltd, etc."
-            items={state.firmTypes}
-            onAdd={(item) => handleMasterUpdate('add', 'FIRM_TYPE', item)}
-            onUpdate={(item) => handleMasterUpdate('update', 'FIRM_TYPE', item)}
-            onDelete={(id) => handleMasterUpdate('delete', 'FIRM_TYPE', id)}
-            showDescription={false}
-          />
-        )
-      case 'bid-categories':
-        return (
-          <MasterManager
-            title="Bid Category Master"
-            description="Manage bid categories — IT Equipment, Services, Medical, etc."
-            items={state.bidCategories}
-            onAdd={(item) => handleMasterUpdate('add', 'BID_CATEGORY', item)}
-            onUpdate={(item) => handleMasterUpdate('update', 'BID_CATEGORY', item)}
-            onDelete={(id) => handleMasterUpdate('delete', 'BID_CATEGORY', id)}
-            showDescription={false}
-          />
-        )
-      case 'item-categories':
-        return (
-          <MasterManager
-            title="Item Category Master"
-            description="Manage item categories used in Direct Link entries"
-            items={state.itemCategories}
-            onAdd={(item) => handleMasterUpdate('add', 'ITEM_CATEGORY', item)}
-            onUpdate={(item) => handleMasterUpdate('update', 'ITEM_CATEGORY', item)}
-            onDelete={(id) => handleMasterUpdate('delete', 'ITEM_CATEGORY', id)}
-            showDescription={false}
-          />
-        )
-      case 'clients':
-        return (
-          <MasterManager
-            title="Client Master"
-            description="Manage clients used in Direct Link entries"
-            items={state.clients}
-            onAdd={(item) => handleMasterUpdate('add', 'CLIENT', item)}
-            onUpdate={(item) => handleMasterUpdate('update', 'CLIENT', item)}
-            onDelete={(id) => handleMasterUpdate('delete', 'CLIENT', id)}
-            showDescription={false}
-          />
-        )
-      case 'expiry':
-        return <ExpiryManagement />
-      case 'search':
-        return <AdvancedSearch />
-      case 'audit':
-        return <AuditTrail />
-      case 'reports':
-        return <Reports />
-      case 'users':
-        return <UserManagement />
-      case 'roles':
-        return <RoleManagement />
-      case 'approvals':
-        return <ApprovalsManagement />
-      case 'notifications':
-      case 'settings':
-      case 'google-drive':
-        return <Settings />
-      case 'profile':
-        return <Profile />
-      case 'bids':
-      case 'saved-bids':
-      case 'bid-docs':
-        return <BidManagement />
-      case 'templates':
-        return <TemplateManagement />
-      case 'sheets':
-        return <SpreadsheetDashboard />
-      case 'direct-link':
-        return <DirectLinkManagement />
-      default:
-        return <Dashboard />
-    }
-  }
-
-  return (
-    <div
-      className={`flex min-h-screen ${darkMode ? 'bg-gray-950 text-gray-100' : 'bg-gray-50 text-gray-900'}`}
-    >
-      <Sidebar />
-      <div className="flex-1 flex flex-col min-w-0">
-        <Header />
-        <main className="flex-1 p-6 overflow-y-auto relative">
-          {isDataLoading && (
-            <div className="absolute inset-0 z-10 flex items-center justify-center bg-white/60 dark:bg-gray-900/60 backdrop-blur-sm">
-              <div className="flex flex-col items-center gap-3">
-                <div className="w-10 h-10 border-4 border-blue-500 border-t-transparent rounded-full animate-spin" />
-                <span className="text-sm font-medium text-gray-500">Loading data...</span>
-              </div>
-            </div>
-          )}
-          <div
-            key={currentView}
-            className="animate-page-in"
-            onAnimationEnd={(e) => { e.currentTarget.style.animation = 'none' }}
-          >
-            {renderView()}
-          </div>
-        </main>
-      </div>
-    </div>
-  )
-}
-
-export default function Page() {
-  return <AppContent />
+  if (isAuthenticated) return null
+  return <LoginScreen />
 }

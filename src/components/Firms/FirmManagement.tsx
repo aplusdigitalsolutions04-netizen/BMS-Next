@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import axios from 'axios';
 import { useApp } from '../../store/AppContext';
+import { useRouter } from 'next/navigation';
 import { generateFirmCode } from '../../utils/helpers';
 import Modal from '../UI/Modal';
 import DataTable from '../UI/DataTable';
@@ -70,6 +71,7 @@ function StepIndicator({ current, darkMode }: { current: number; darkMode: boole
 //  Main Component 
 export default function FirmManagement() {
   const { state, dispatch } = useApp();
+  const router = useRouter();
   const { darkMode, firms } = state;
 
   const [showModal,    setShowModal]    = useState(false);
@@ -554,7 +556,7 @@ export default function FirmManagement() {
               <p className={`text-xs font-medium uppercase tracking-wider mb-2 ${darkMode ? 'text-gray-500' : 'text-gray-400'}`}>
                 Documents ({state.documents.filter(d => d.firmId === viewingFirm.id && !d.isDeleted).length})
               </p>
-              <button onClick={() => { dispatch({ type: 'SELECT_FIRM', payload: viewingFirm.id }); dispatch({ type: 'SET_VIEW', payload: 'documents' }); window.history.pushState(null, '', '/documents'); setViewingFirm(null); }}
+              <button onClick={() => { dispatch({ type: 'SELECT_FIRM', payload: viewingFirm.id }); router.push('/documents'); setViewingFirm(null); }}
                 className="text-sm text-blue-500 hover:text-blue-600 font-medium">
                 View Documents
               </button>

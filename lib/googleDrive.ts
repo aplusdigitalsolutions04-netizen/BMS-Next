@@ -23,8 +23,8 @@ async function getStoredRefreshToken(): Promise<string | null> {
 }
 
 export async function saveRefreshToken(token: string) {
-  const { default: pool } = await import('./db')
-  await pool.execute(
+  const { default: getPool } = await import('./db')
+  await getPool().execute(
     'INSERT INTO google_drive_auth (id, refreshToken) VALUES (1, ?) ON DUPLICATE KEY UPDATE refreshToken = VALUES(refreshToken)',
     [token]
   )

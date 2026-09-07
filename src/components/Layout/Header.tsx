@@ -4,10 +4,12 @@ import { useApp } from '../../store/AppContext';
 import { Search, Bell, Moon, Sun, LogOut, User, Menu } from 'lucide-react';
 import { logAudit } from '../../utils/auditLogger';
 import { useState, useRef, useEffect } from 'react';
+import { useRouter } from 'next/navigation';
 import branding from '../../config/branding';
 
 export default function Header() {
   const { state, dispatch } = useApp();
+  const router = useRouter();
   const { darkMode, currentUser, notifications, globalSearch } = state;
   const unreadCount = notifications.filter(n => !n.isRead).length;
   const [showNotifDrop, setShowNotifDrop] = useState(false);
@@ -59,8 +61,7 @@ export default function Header() {
             onKeyDown={(e) => {
               if (e.key === 'Enter' && searchText.trim()) {
                 dispatch({ type: 'SET_GLOBAL_SEARCH', payload: searchText });
-                dispatch({ type: 'SET_VIEW', payload: 'search' });
-                window.history.pushState(null, '', '/search');
+                router.push('/search');
               }
             }}
             className={`bg-transparent outline-none w-full text-sm ${
@@ -125,7 +126,7 @@ export default function Header() {
                     } ${darkMode ? 'hover:bg-gray-700' : 'hover:bg-gray-50'}`}
                     onClick={() => {
                       dispatch({ type: 'MARK_NOTIFICATION_READ', payload: n.id });
-                      if (n.link) dispatch({ type: 'SET_VIEW', payload: n.link as any });
+                      if (n.link) router.push(n.link);
                       setShowNotifDrop(false);
                     }}
                   >
@@ -144,7 +145,7 @@ export default function Header() {
               </div>
               <div className={`px-5 py-2 border-t ${darkMode ? 'border-gray-700' : 'border-gray-100'}`}>
                 <button
-                  onClick={() => { dispatch({ type: 'SET_VIEW', payload: 'notifications' }); window.history.pushState(null, '', '/notifications'); setShowNotifDrop(false); }}
+                  onClick={() => { router.push('/notifications'); setShowNotifDrop(false); }}
                   className="text-sm text-blue-500 hover:text-blue-600 font-medium"
                 >
                   View all notifications
@@ -181,14 +182,14 @@ export default function Header() {
               darkMode ? 'bg-gray-800 border-gray-700' : 'bg-white border-gray-200'
             }`}>
               <button 
-                onClick={() => { dispatch({ type: 'SET_VIEW', payload: 'profile' }); window.history.pushState(null, '', '/profile'); setShowUserDrop(false); }}
+                onClick={() => { router.push('/profile'); setShowUserDrop(false); }}
                 className={`w-full flex items-center gap-3 px-4 py-2.5 text-sm ${
                 darkMode ? 'text-gray-300 hover:bg-gray-700' : 'text-gray-700 hover:bg-gray-50'
               }`}>
                 <User size={16} /> Profile
               </button>
               <button
-                onClick={() => { dispatch({ type: 'SET_VIEW', payload: 'settings' }); window.history.pushState(null, '', '/settings'); setShowUserDrop(false); }}
+                onClick={() => { router.push('/settings'); setShowUserDrop(false); }}
                 className={`w-full flex items-center gap-3 px-4 py-2.5 text-sm ${
                   darkMode ? 'text-gray-300 hover:bg-gray-700' : 'text-gray-700 hover:bg-gray-50'
                 }`}
@@ -206,7 +207,7 @@ export default function Header() {
                     details: 'User logged out'
                   }, dispatch);
                   dispatch({ type: 'LOGOUT' });
-                  window.history.pushState(null, '', '/');
+                  router.push('/');
                 }}
                 className={`w-full flex items-center gap-3 px-4 py-2.5 text-sm text-red-500 ${
                 darkMode ? 'hover:bg-gray-700' : 'hover:bg-red-50'
