@@ -406,9 +406,9 @@ async function ensureProcedures() {
     END
   `);
 
-  // Direct Link entries -- `catalogId` (the GeM catalog ID) is the real-world identifier for
-  // a product listing when present, so two active entries sharing one is a genuine duplicate
-  // data-entry mistake, not a coincidence. Only checked when a catalogId is actually given.
+  // Direct Link entries -- a Catalog ID can legitimately repeat across multiple entries (the
+  // same catalog listing linked for different clients/locations/offers), so it's intentionally
+  // NOT unique here.
   await getPool().query(`DROP PROCEDURE IF EXISTS sp_direct_link_create`);
   await getPool().query(`
     CREATE PROCEDURE sp_direct_link_create(
@@ -423,23 +423,10 @@ async function ensureProcedures() {
     BEGIN
       DECLARE v_productName VARCHAR(255);
       DECLARE v_catalogId VARCHAR(255);
-      DECLARE v_existingId VARCHAR(255);
       SET v_productName = TRIM(p_productName);
       SET v_catalogId = TRIM(p_catalogId);
       IF v_productName = '' THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Product name cannot be blank';
-      END IF;
-      IF v_catalogId IS NOT NULL AND v_catalogId <> '' THEN
-        -- COLLATE utf8mb4_general_ci pins the comparison collation explicitly (see the
-        -- matching comment in sp_advanced_sheet_create above).
-        SELECT id INTO v_existingId
-        FROM direct_link
-        WHERE isDeleted = 0
-          AND LOWER(TRIM(catalogId)) COLLATE utf8mb4_general_ci = LOWER(v_catalogId) COLLATE utf8mb4_general_ci
-        LIMIT 1;
-        IF v_existingId IS NOT NULL THEN
-          SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'An entry with this Catalog ID already exists';
-        END IF;
       END IF;
       INSERT INTO direct_link
         (id, entryDate, productName, link, catalogId, itemCategoryCode, maxAvailableQty, minConsigneeQty,

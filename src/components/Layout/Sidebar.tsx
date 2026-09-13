@@ -253,11 +253,11 @@ export default function Sidebar() {
                             {unreadCount}
                           </span>
                         )}
-                        {sidebarOpen && item.id === 'approvals' && state.documents.filter(d => !d.isDeleted && d.approvalStatus === 'PENDING' && d.bidDocumentId).length > 0 && (
+                        {sidebarOpen && item.id === 'approvals' && state.documents.filter(d => !d.isDeleted && d.approvalStatus === 'PENDING').length > 0 && (
                           <span className={`ml-auto text-xs px-2 py-0.5 rounded-full ${
                             isActive ? 'bg-blue-100 text-blue-700' : 'bg-amber-100 text-amber-700'
                           }`}>
-                            {state.documents.filter(d => !d.isDeleted && d.approvalStatus === 'PENDING' && d.bidDocumentId).length}
+                            {state.documents.filter(d => !d.isDeleted && d.approvalStatus === 'PENDING').length}
                           </span>
                         )}
                       </Link>

@@ -37,11 +37,29 @@ async function getTransporter(): Promise<nodemailer.Transporter | null> {
   }
 }
 
+// The Settings page's "Email Notifications" toggle writes here (masterdata SETTINGS/
+// APP_SETTINGS, see Settings.tsx) -- previously nothing ever read it back, so switching it
+// off had no actual effect. Defaults to enabled when unset, matching the toggle's own default.
+async function emailNotificationsEnabled(): Promise<boolean> {
+  try {
+    const rows = await query<{ metadata: string | null }>(
+      `SELECT metadata FROM masterdata WHERE code = 'APP_SETTINGS' LIMIT 1`
+    )
+    if (!rows[0]?.metadata) return true
+    const settings = JSON.parse(rows[0].metadata)
+    return settings.emailNotifications !== false
+  } catch {
+    return true
+  }
+}
+
 export async function dispatchNotification(
   subject: string,
   message: string,
   uploaderId?: string | null
 ) {
+  if (!(await emailNotificationsEnabled())) return
+
   const t = await getTransporter()
   if (!t) return
 
@@ -112,6 +130,13 @@ export async function sendShareEmail(
   sheetName: string,
   shareLink: string
 ) {
+  // This is a user-initiated action (someone deliberately clicked "Share"), not a background
+  // notification -- so unlike dispatchNotification, silently no-op'ing here would leave the
+  // caller thinking the invite went out when it didn't. Throw instead so the UI can say so.
+  if (!(await emailNotificationsEnabled())) {
+    throw new Error('Email notifications are turned off in Settings -- turn them on to send share invites.')
+  }
+
   const t = await getTransporter()
   if (!t) throw new Error('Email transporter not configured')
 

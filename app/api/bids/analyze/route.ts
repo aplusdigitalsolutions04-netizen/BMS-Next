@@ -132,7 +132,7 @@ Thoroughly read the ENTIRE document text below and produce a **JSON object**.
 The JSON MUST have EXACTLY two keys:
 1. "summaryMarkdown": A complete, accurate, well-structured Markdown report just like you usually write. Use ## headings, ### sub-headings, tables, etc.
 2. "parameters": An array of objects, where each object has EXACTLY "name" and "value" keys. Extract the following specific parameters exactly:
-- "Bid Number"
+- "Bid Number" (the unique tender/bid reference ID -- e.g. "GEM/2024/B/1234567" for GeM bids, or a similar tender/RFP number on other portals. This is an ID string, NOT a date -- it is usually printed right next to a "Dated" field; do not extract that date here)
 - "Category"
 - "Department"
 - "Ministry"

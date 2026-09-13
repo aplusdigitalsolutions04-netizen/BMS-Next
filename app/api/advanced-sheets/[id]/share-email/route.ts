@@ -37,6 +37,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     return NextResponse.json({ success: true });
   } catch (error) {
     console.error('POST /api/advanced-sheets/[id]/share-email error:', error);
-    return NextResponse.json({ error: 'Failed to send email' }, { status: 500 });
+    const message = error instanceof Error ? error.message : 'Failed to send email';
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }

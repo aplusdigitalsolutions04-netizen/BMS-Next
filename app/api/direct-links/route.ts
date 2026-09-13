@@ -28,9 +28,7 @@ export async function POST(req: NextRequest) {
     }
 
     const id = crypto.randomUUID()
-    // sp_direct_link_create (see lib/sql/procedures.sql) rejects the insert if a non-deleted
-    // entry already has this Catalog ID (trimmed, case-insensitive) -- skipped entirely when
-    // no catalogId is given, since it's optional.
+    // Catalog ID is intentionally not unique -- see sp_direct_link_create.
     await query(
       `CALL sp_direct_link_create(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [

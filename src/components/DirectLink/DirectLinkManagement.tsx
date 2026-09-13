@@ -1,9 +1,10 @@
 'use client'
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import axios from 'axios';
 import {
   Link2, Plus, Trash2, Pencil, Loader2, ExternalLink, Tag, Check, Filter, X, Download,
+  FileSpreadsheet, Upload,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { useApp } from '../../store/AppContext';
@@ -129,6 +130,12 @@ export default function DirectLinkManagement() {
   const [showExportModal, setShowExportModal] = useState(false);
   const [exportScope, setExportScope] = useState<'all' | 'client'>('all');
   const [exportClientCode, setExportClientCode] = useState('');
+
+  const [showImportModal, setShowImportModal] = useState(false);
+  const [importFile, setImportFile] = useState<File | null>(null);
+  const [importing, setImporting] = useState(false);
+  const [importResults, setImportResults] = useState<{ row: number; product: string; ok: boolean; msg: string }[]>([]);
+  const importInputRef = useRef<HTMLInputElement | null>(null);
 
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
@@ -470,6 +477,184 @@ export default function DirectLinkManagement() {
     setShowExportModal(false);
   }
 
+  // The template's headers match buildExportRows exactly (minus "Created By", which is set
+  // automatically) so a round-tripped export can be re-imported without editing column names.
+  function downloadImportTemplate() {
+    const sampleRow = {
+      'Entry Date': todayStr(),
+      'Product Name': 'Office Chair',
+      'Link': 'https://example.com/product',
+      'Catalog ID': 'CAT-12345',
+      'Category': 'Furniture',
+      'Max Available Qty': 100,
+      'Min Consignee Qty': 1,
+      'MRP': 5000,
+      'Offer Price': 4200,
+      'Firm': firms[0]?.name || '',
+      'Seller Location': 'Mumbai',
+      'Tagged Locations': 'Maharashtra, Gujarat',
+      'Client': 'ABC Corp',
+      'Carting Status': 'No',
+      'Carting Date': todayStr(),
+      'Order Status': 'PENDING',
+    };
+    const worksheet = XLSX.utils.json_to_sheet([sampleRow]);
+    worksheet['!cols'] = Object.keys(sampleRow).map(k => ({ wch: Math.max(k.length, 16) }));
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, 'Direct Link');
+    XLSX.writeFile(workbook, 'direct-link-import-template.xlsx');
+  }
+
+  function openImportModal() {
+    setImportFile(null);
+    setImportResults([]);
+    if (importInputRef.current) importInputRef.current.value = '';
+    setShowImportModal(true);
+  }
+
+  // Category/Client/Tagged-Location cells are free text -- matched case-insensitively against
+  // the existing master list, or created on the fly (same as the "+Add" buttons in the form)
+  // when a row names one that doesn't exist yet. Cached locally per import run so the same new
+  // name across several rows only gets created once instead of racing duplicate creates.
+  //
+  // The create endpoint is an upsert BY CODE (see sp_masterdata_upsert) -- if the sanitized
+  // code we generate happens to collide with a different existing name (e.g. "ABC Corp." and
+  // "ABC Corp" both sanitize to "ABC_CORP"), posting it would silently rename that unrelated
+  // entry instead of failing. So on a create failure we fetch whatever now owns that code and
+  // only reuse it if it's genuinely the same name; otherwise we disambiguate and retry, and if
+  // that can't be resolved at all we throw (the caller reports it as a failed row) rather than
+  // silently pretending it worked.
+  async function resolveMasterCode(
+    group: 'ITEM_CATEGORY' | 'CLIENT' | 'LOCATION',
+    name: string,
+    cache: Map<string, string>
+  ): Promise<string | null> {
+    const trimmed = name.trim();
+    if (!trimmed) return null;
+    const existing = cache.get(trimmed.toLowerCase());
+    if (existing) return existing;
+
+    let code = trimmed.toUpperCase().replace(/\s+/g, '_').replace(/[^A-Z0-9_]/g, '') || `X${Date.now()}`;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      try {
+        await axios.post(`/api/master/${group}`, { code, value: trimmed });
+        cache.set(trimmed.toLowerCase(), code);
+        return code;
+      } catch {
+        // Creation failed -- find out whether it's because this exact name already exists
+        // under this code (safe to reuse) or a different name owns it (a real collision).
+        try {
+          const res = await axios.get(`/api/master/${code}`);
+          const existingValue = String(res.data?.value ?? '').trim().toLowerCase();
+          if (existingValue === trimmed.toLowerCase()) {
+            cache.set(trimmed.toLowerCase(), code);
+            return code;
+          }
+        } catch {
+          // Couldn't even confirm what's there -- fall through to retry with a different code
+          // rather than guessing.
+        }
+        code = `${code}_${attempt + 2}`;
+      }
+    }
+    throw new Error(`Could not create "${trimmed}" -- try adding it manually first`);
+  }
+
+  function cellToDateStr(v: unknown): string {
+    if (v instanceof Date) return v.toISOString().slice(0, 10);
+    return String(v ?? '').trim();
+  }
+
+  async function runImport() {
+    if (!importFile) { toast.error('Choose an Excel file first'); return; }
+    setImporting(true);
+    setImportResults([]);
+    try {
+      const buffer = await importFile.arrayBuffer();
+      const workbook = XLSX.read(buffer, { type: 'array', cellDates: true });
+      const sheet = workbook.Sheets[workbook.SheetNames[0]];
+      const rows: Record<string, unknown>[] = XLSX.utils.sheet_to_json(sheet, { defval: '' });
+      if (rows.length === 0) { toast.error('No rows found in this file'); setImporting(false); return; }
+
+      const categoryCache = new Map(categories.map(c => [c.value.toLowerCase(), c.code]));
+      const clientCache = new Map(clients.map(c => [c.value.toLowerCase(), c.code]));
+      const locationCache = new Map(locations.map(l => [l.value.toLowerCase(), l.code]));
+
+      const results: { row: number; product: string; ok: boolean; msg: string }[] = [];
+      for (let i = 0; i < rows.length; i++) {
+        const r = rows[i];
+        const get = (key: string) => String(r[key] ?? '').trim();
+        const rowNum = i + 2; // header is row 1
+        const productName = get('Product Name');
+        if (!productName) {
+          results.push({ row: rowNum, product: '(blank)', ok: false, msg: 'Product Name is required' });
+          setImportResults([...results]);
+          continue;
+        }
+        try {
+          const categoryNameVal = get('Category');
+          const itemCategoryCode = categoryNameVal ? await resolveMasterCode('ITEM_CATEGORY', categoryNameVal, categoryCache) : null;
+
+          const clientNameVal = get('Client');
+          const clientCode = clientNameVal ? await resolveMasterCode('CLIENT', clientNameVal, clientCache) : null;
+
+          const taggedNames = get('Tagged Locations').split(',').map(s => s.trim()).filter(Boolean);
+          const taggedLocations: string[] = [];
+          for (const name of taggedNames) {
+            const code = await resolveMasterCode('LOCATION', name, locationCache);
+            if (code) taggedLocations.push(code);
+          }
+
+          const firmNameVal = get('Firm');
+          const matchedFirm = firmNameVal ? firms.find(f => f.name.toLowerCase() === firmNameVal.toLowerCase()) : null;
+          const cartingStatusVal = get('Carting Status').toLowerCase();
+
+          const payload = {
+            entryDate: cellToDateStr(r['Entry Date']) || todayStr(),
+            productName,
+            link: get('Link'),
+            catalogId: get('Catalog ID'),
+            itemCategoryCode,
+            maxAvailableQty: get('Max Available Qty') ? parseInt(get('Max Available Qty'), 10) : null,
+            minConsigneeQty: get('Min Consignee Qty') ? parseInt(get('Min Consignee Qty'), 10) : null,
+            mrp: get('MRP') ? parseFloat(get('MRP')) : null,
+            offerPrice: get('Offer Price') ? parseFloat(get('Offer Price')) : null,
+            firm: matchedFirm ? matchedFirm.name : firmNameVal,
+            firmId: matchedFirm ? matchedFirm.id : null,
+            sellerLocation: get('Seller Location'),
+            taggedLocations,
+            client: clientNameVal,
+            clientCode,
+            cartingStatus: cartingStatusVal === 'yes' || cartingStatusVal === 'true' || cartingStatusVal === '1',
+            cartingDate: cellToDateStr(r['Carting Date']) || todayStr(),
+            orderStatus: get('Order Status') || 'PENDING',
+            createdBy: state.currentUser?.fullName || state.currentUser?.username || 'System',
+          };
+
+          await axios.post('/api/direct-links', payload);
+          results.push({ row: rowNum, product: productName, ok: true, msg: 'Imported' });
+        } catch (e) {
+          const msg = axios.isAxiosError(e) && e.response?.data?.error
+            ? e.response.data.error
+            : (e instanceof Error ? e.message : 'Import failed');
+          results.push({ row: rowNum, product: productName, ok: false, msg });
+        }
+        setImportResults([...results]);
+      }
+
+      await Promise.all([fetchCategories(), fetchClients(), fetchLocations()]);
+      await fetchEntries();
+
+      const failed = results.filter(r => !r.ok).length;
+      if (failed === 0) toast.success(`${rows.length} entries imported`);
+      else toast.error(`${failed} of ${rows.length} rows failed -- see details below`);
+    } catch {
+      toast.error('Failed to read the Excel file');
+    } finally {
+      setImporting(false);
+    }
+  }
+
   const hasActiveFilters = !!(filterCategory || filterClient || filterLocation || filterDateFrom || filterDateTo);
   function clearFilters() {
     setFilterCategory('');
@@ -491,7 +676,24 @@ export default function DirectLinkManagement() {
           </h2>
           <p className={`text-sm ${textSecondary}`}>Track product listings with pricing and availability</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            onClick={downloadImportTemplate}
+            title="Download an Excel template with the expected columns"
+            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium border transition ${
+              darkMode ? 'border-gray-600 text-gray-300 hover:bg-gray-700' : 'border-gray-200 text-gray-600 hover:bg-gray-50'
+            }`}
+          >
+            <FileSpreadsheet size={17} /> Template
+          </button>
+          <button
+            onClick={openImportModal}
+            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium border transition ${
+              darkMode ? 'border-gray-600 text-gray-300 hover:bg-gray-700' : 'border-gray-200 text-gray-600 hover:bg-gray-50'
+            }`}
+          >
+            <Upload size={17} /> Import from Excel
+          </button>
           <button
             onClick={openExportModal}
             className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium border transition ${
@@ -780,37 +982,45 @@ export default function DirectLinkManagement() {
                 </select>
               </div>
 
-              <div className={`flex flex-wrap gap-2 mb-2 max-h-32 overflow-y-auto p-1 rounded-xl border ${darkMode ? 'border-gray-700' : 'border-gray-100'}`}>
-                {locations.map(l => {
-                  const selected = form.taggedLocations.includes(l.code);
-                  return (
-                    <span
-                      key={l.code}
-                      className={`inline-flex items-center gap-1.5 pl-3 pr-1.5 py-1.5 rounded-full text-xs font-semibold border transition flex-shrink-0 ${
-                        selected
-                          ? 'bg-blue-600 border-blue-600 text-white'
-                          : (darkMode ? 'border-gray-600 text-gray-300' : 'border-gray-200 text-gray-600')
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => toggleTaggedLocation(l.code)}
-                        className={`flex items-center gap-1 ${!selected && (darkMode ? 'hover:text-white' : 'hover:text-gray-900')}`}
+              <div className={`min-h-[44px] flex flex-wrap items-center gap-2 mb-2 max-h-32 overflow-y-auto p-2 rounded-xl border ${darkMode ? 'border-gray-700' : 'border-gray-100'}`}>
+                {addingLocationInline ? (
+                  <span className={`flex items-center gap-1.5 text-xs ${textSecondary}`}>
+                    <Loader2 size={13} className="animate-spin" /> Adding location...
+                  </span>
+                ) : locations.length === 0 ? (
+                  <span className={`text-xs ${textSecondary}`}>No locations yet — type one above or pick a state to add it.</span>
+                ) : (
+                  locations.map(l => {
+                    const selected = form.taggedLocations.includes(l.code);
+                    return (
+                      <span
+                        key={l.code}
+                        className={`inline-flex items-center gap-1.5 pl-3 pr-1.5 py-1.5 rounded-full text-xs font-semibold border transition flex-shrink-0 ${
+                          selected
+                            ? 'bg-blue-600 border-blue-600 text-white'
+                            : (darkMode ? 'border-gray-600 text-gray-300' : 'border-gray-200 text-gray-600')
+                        }`}
                       >
-                        {selected && <Check size={11} className="-mt-0.5" />}
-                        {l.value}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => deleteLocation(l.code)}
-                        title="Remove this location permanently"
-                        className={`rounded-full p-0.5 ${selected ? 'hover:bg-blue-700' : (darkMode ? 'hover:bg-gray-700' : 'hover:bg-gray-200')}`}
-                      >
-                        <X size={11} />
-                      </button>
-                    </span>
-                  );
-                })}
+                        <button
+                          type="button"
+                          onClick={() => toggleTaggedLocation(l.code)}
+                          className={`flex items-center gap-1 ${!selected && (darkMode ? 'hover:text-white' : 'hover:text-gray-900')}`}
+                        >
+                          {selected && <Check size={11} className="-mt-0.5" />}
+                          {l.value}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => deleteLocation(l.code)}
+                          title="Remove this location permanently"
+                          className={`rounded-full p-0.5 ${selected ? 'hover:bg-blue-700' : (darkMode ? 'hover:bg-gray-700' : 'hover:bg-gray-200')}`}
+                        >
+                          <X size={11} />
+                        </button>
+                      </span>
+                    );
+                  })
+                )}
               </div>
             </div>
 
@@ -952,6 +1162,47 @@ export default function DirectLinkManagement() {
             <button onClick={runExport}
               className="flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm font-semibold text-white bg-gradient-to-r from-blue-600 to-indigo-600 hover:shadow-lg transition">
               <Download size={15} /> Export
+            </button>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal isOpen={showImportModal} onClose={() => { if (!importing) setShowImportModal(false); }} title="Import from Excel" size="sm">
+        <div className="space-y-4">
+          <p className={`text-xs ${textSecondary}`}>
+            Use the <button onClick={downloadImportTemplate} className="underline font-medium">Template</button> to see the expected columns.
+            Category, Client and Tagged Locations are matched by name -- a name that doesn&apos;t exist yet is created automatically, same as the &quot;+ Add&quot; buttons in the form.
+          </p>
+          <div>
+            <label className={labelClass}>Excel File</label>
+            <input
+              ref={importInputRef}
+              type="file"
+              accept=".xlsx,.xls"
+              onChange={e => setImportFile(e.target.files?.[0] || null)}
+              className={`${inputClass} py-2`}
+            />
+          </div>
+
+          {importResults.length > 0 && (
+            <ul className={`text-xs space-y-1 max-h-52 overflow-y-auto rounded-lg p-2 ${darkMode ? 'bg-gray-900/40' : 'bg-gray-50'}`}>
+              {importResults.map((r, i) => (
+                <li key={i} className={r.ok ? (darkMode ? 'text-emerald-400' : 'text-emerald-600') : (darkMode ? 'text-red-400' : 'text-red-600')}>
+                  {r.ok ? '✓' : '✗'} Row {r.row} -- {r.product}: {r.msg}
+                </li>
+              ))}
+            </ul>
+          )}
+
+          <div className="flex gap-3 pt-1">
+            <button onClick={() => setShowImportModal(false)} disabled={importing}
+              className={`flex-1 py-2.5 rounded-xl text-sm font-medium border transition disabled:opacity-40 ${darkMode ? 'border-gray-600 text-gray-300 hover:bg-gray-700' : 'border-gray-200 text-gray-600 hover:bg-gray-50'}`}>
+              {importResults.length > 0 ? 'Close' : 'Cancel'}
+            </button>
+            <button onClick={runImport} disabled={!importFile || importing}
+              className="flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm font-semibold text-white bg-gradient-to-r from-blue-600 to-indigo-600 hover:shadow-lg transition disabled:opacity-50">
+              {importing ? <Loader2 size={15} className="animate-spin" /> : <Upload size={15} />}
+              {importing ? 'Importing...' : 'Import'}
             </button>
           </div>
         </div>

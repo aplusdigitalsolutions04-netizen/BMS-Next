@@ -157,9 +157,10 @@ export async function POST(req: NextRequest) {
       `INSERT INTO document (id, firmId, title, documentNumber, issueDate, expiryDate, isArchived, isDeleted, bidDocumentId, createdOn) VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, NOW())`,
       [docId, firmId, title, documentNumber, safeIssueDate, safeExpiryDate, bidDocumentId || null]
     )
-    // Documents uploaded against a bid need manager approval (auto-removed after 2 days if
-    // untouched); plain company documents go straight to APPROVED.
-    const initialApprovalStatus = bidDocumentId ? 'PENDING' : 'APPROVED'
+    // Every document -- bid-linked or a plain firm upload -- needs manager approval before it
+    // counts as active. Bid-linked ones are also auto-removed after 2 days if left untouched
+    // (see cron/approval-check); a plain firm document just waits for approval indefinitely.
+    const initialApprovalStatus = 'PENDING'
 
     await query(
       `INSERT INTO documentmeta (id, documentId, categoryCode, departmentCode, statusCode, description, keywords, fileName, fileSize, fileType, tags, filePath, uploadedBy, uploadDate, version, approvalStatus, folderName, extractedDate, challanNumber, extractedClientName, productName, quantity, mrp) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), 1, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -172,19 +173,14 @@ export async function POST(req: NextRequest) {
         const context = firmId
           ? (await query<Record<string, unknown>>(`SELECT name FROM firm WHERE id = ?`, [firmId]))[0]?.name || ''
           : (bidDocumentId ? `Bid #${bidDocumentId.slice(0, 8)}` : '')
-        if (initialApprovalStatus === 'PENDING') {
-          await query(
-            `INSERT INTO notification (id, title, message, type, isRead, createdOn) VALUES (?, ?, ?, ?, 0, NOW())`,
-            [crypto.randomUUID(), 'Document Pending Approval', `Document '${title}'${context ? ` for ${context}` : ''} uploaded by ${uploadedBy || 'a user'} needs approval within 2 days or it will be auto-removed.`, 'warning']
-          )
-          dispatchNotification('Document Pending Approval', `Document '${title}'${context ? ` for ${context}` : ''} needs your approval within 2 days.`, uploadedBy)
-        } else {
-          await query(
-            `INSERT INTO notification (id, title, message, type, isRead, createdOn) VALUES (?, ?, ?, ?, 0, NOW())`,
-            [crypto.randomUUID(), 'Document Uploaded', `Document '${title}'${context ? ` for ${context}` : ''} was uploaded by ${uploadedBy || 'a user'}.`, 'success']
-          )
-          dispatchNotification('Document Uploaded', `Document '${title}'${context ? ` for ${context}` : ''} was uploaded.`, uploadedBy)
-        }
+        // Only bid-linked uploads are on the 2-day auto-removal clock (see
+        // cron/approval-check) -- a plain firm document just waits for approval indefinitely.
+        const removalNote = bidDocumentId ? ' within 2 days or it will be auto-removed' : ''
+        await query(
+          `INSERT INTO notification (id, title, message, type, isRead, createdOn) VALUES (?, ?, ?, ?, 0, NOW())`,
+          [crypto.randomUUID(), 'Document Pending Approval', `Document '${title}'${context ? ` for ${context}` : ''} uploaded by ${uploadedBy || 'a user'} needs approval${removalNote}.`, 'warning']
+        )
+        dispatchNotification('Document Pending Approval', `Document '${title}'${context ? ` for ${context}` : ''} needs your approval${removalNote}.`, uploadedBy)
       } catch (err) {
         console.error('Document upload notification failed:', err)
       }
