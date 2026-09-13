@@ -119,6 +119,7 @@ export default function DirectLinkManagement() {
 
   const [locationTextInput, setLocationTextInput] = useState('');
   const [addingLocationInline, setAddingLocationInline] = useState(false);
+  const [locationToDelete, setLocationToDelete] = useState<CategoryOption | null>(null);
 
   const [entryToDelete, setEntryToDelete] = useState<DirectLinkEntry | null>(null);
 
@@ -394,7 +395,12 @@ export default function DirectLinkManagement() {
     }));
   }
 
-  async function deleteLocation(code: string) {
+  // Deletes a location everywhere (not just untagging it from the entry being edited) --
+  // confirmed first since it's easy to reach for while actually just meaning "remove this tag
+  // from my entry" and accidentally wipe the location out of every other entry too.
+  async function confirmDeleteLocation() {
+    if (!locationToDelete) return;
+    const code = locationToDelete.code;
     try {
       await axios.delete(`/api/master/LOCATION/${code}`);
       setLocations(prev => prev.filter(l => l.code !== code));
@@ -402,6 +408,8 @@ export default function DirectLinkManagement() {
       toast.success('Location removed');
     } catch {
       toast.error('Failed to remove location');
+    } finally {
+      setLocationToDelete(null);
     }
   }
 
@@ -987,11 +995,20 @@ export default function DirectLinkManagement() {
                   <span className={`flex items-center gap-1.5 text-xs ${textSecondary}`}>
                     <Loader2 size={13} className="animate-spin" /> Adding location...
                   </span>
-                ) : locations.length === 0 ? (
+                ) : locations.length === 0 && form.taggedLocations.length === 0 ? (
                   <span className={`text-xs ${textSecondary}`}>No locations yet — type one above or pick a state to add it.</span>
                 ) : (
-                  locations.map(l => {
+                  // A code tagged on this entry whose location was deleted from the master list
+                  // (e.g. by accident, see the confirm dialog below) still needs to show up here
+                  // -- otherwise there'd be no way to see or untag it at all.
+                  [
+                    ...locations,
+                    ...form.taggedLocations
+                      .filter(code => !locations.some(l => l.code === code))
+                      .map(code => ({ code, value: code })),
+                  ].map(l => {
                     const selected = form.taggedLocations.includes(l.code);
+                    const isOrphaned = !locations.some(loc => loc.code === l.code);
                     return (
                       <span
                         key={l.code}
@@ -1000,6 +1017,7 @@ export default function DirectLinkManagement() {
                             ? 'bg-blue-600 border-blue-600 text-white'
                             : (darkMode ? 'border-gray-600 text-gray-300' : 'border-gray-200 text-gray-600')
                         }`}
+                        title={isOrphaned ? 'This location was removed from the master list -- click to untag it' : undefined}
                       >
                         <button
                           type="button"
@@ -1009,14 +1027,16 @@ export default function DirectLinkManagement() {
                           {selected && <Check size={11} className="-mt-0.5" />}
                           {l.value}
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => deleteLocation(l.code)}
-                          title="Remove this location permanently"
-                          className={`rounded-full p-0.5 ${selected ? 'hover:bg-blue-700' : (darkMode ? 'hover:bg-gray-700' : 'hover:bg-gray-200')}`}
-                        >
-                          <X size={11} />
-                        </button>
+                        {!isOrphaned && (
+                          <button
+                            type="button"
+                            onClick={() => setLocationToDelete(l)}
+                            title="Delete this location everywhere (not just untag it here)"
+                            className={`rounded-full p-0.5 ${selected ? 'hover:bg-blue-700' : (darkMode ? 'hover:bg-gray-700' : 'hover:bg-gray-200')}`}
+                          >
+                            <X size={11} />
+                          </button>
+                        )}
                       </span>
                     );
                   })
@@ -1214,6 +1234,15 @@ export default function DirectLinkManagement() {
         onConfirm={handleDelete}
         title="Delete Entry"
         message={`Delete "${entryToDelete?.productName}"? This cannot be undone.`}
+        isDanger
+      />
+
+      <ConfirmModal
+        isOpen={!!locationToDelete}
+        onClose={() => setLocationToDelete(null)}
+        onConfirm={confirmDeleteLocation}
+        title="Delete Location"
+        message={`Delete "${locationToDelete?.value}" everywhere? This removes it from every entry that has it tagged, not just this one -- to just untag it from this entry, click the location itself instead of the X.`}
         isDanger
       />
     </div>
