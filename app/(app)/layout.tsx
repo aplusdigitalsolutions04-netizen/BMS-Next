@@ -15,7 +15,7 @@ import { hasTabAccess } from '@/src/utils/permissions'
 const VALID_VIEWS = [
   'dashboard', 'firms', 'documents', 'bids', 'saved-bids', 'bid-docs', 'templates', 'sheets', 'direct-link',
   'search', 'expiry', 'categories', 'departments', 'tags', 'statuses', 'firm-types', 'bid-categories', 'item-categories', 'clients',
-  'users', 'roles', 'approvals', 'audit', 'reports', 'notifications', 'settings', 'profile', 'google-drive',
+  'users', 'roles', 'approvals', 'audit', 'reports', 'notifications', 'settings', 'profile', 'google-drive', 'courier', 'courier-settings',
 ]
 
 export default function AppShellLayout({ children }: { children: React.ReactNode }) {

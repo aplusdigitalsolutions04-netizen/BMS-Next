@@ -8,7 +8,7 @@ import branding from '../../config/branding';
 import {
   LayoutDashboard, Building2, FileText, FolderOpen, Users, Shield,
   ClipboardList, BarChart3, Search, Settings, Tag, Layers,
-  Clock, ChevronLeft, ChevronRight, FileCode2, ShieldCheck, Table2, ChevronDown, Link2, Bot
+  Clock, ChevronLeft, ChevronRight, FileCode2, ShieldCheck, Table2, ChevronDown, Link2, Bot, Truck, KeyRound
 } from 'lucide-react';
 
 export const menuItems: { id: ViewMode; label: string; icon: React.ReactNode; section: string }[] = [
@@ -23,6 +23,8 @@ export const menuItems: { id: ViewMode; label: string; icon: React.ReactNode; se
   { id: 'bid-docs', label: 'Bid Documents', icon: <FileText size={20} />, section: 'Bid' },
   { id: 'direct-link', label: 'Direct Link', icon: <Link2 size={20} />, section: 'DirectLink' },
   { id: 'sheets', label: 'Sheets', icon: <Table2 size={20} />, section: 'Sheets' },
+  { id: 'courier', label: 'India Post', icon: <Truck size={20} />, section: 'Courier' },
+  { id: 'courier-settings', label: 'Courier Settings', icon: <KeyRound size={20} />, section: 'Courier' },
   { id: 'categories', label: 'Document Categories', icon: <FolderOpen size={20} />, section: 'Masters' },
   { id: 'departments', label: 'Departments ', icon: <Layers size={20} />, section: 'Masters' },
   { id: 'tags', label: 'Tag Master', icon: <Tag size={20} />, section: 'Masters' },
@@ -53,7 +55,7 @@ export default function Sidebar() {
   // browser's own navigation semantics work (ctrl/cmd-click to open in a new tab, middle
   // click, right-click "copy link"), and Next prefetches the target route on hover/viewport
   // entry so the click itself is instant instead of waiting on a fresh compile/fetch.
-  const sections = ['Main', 'Firm', 'Bid', 'DirectLink', 'Sheets', 'Masters', 'Admin', 'Standalone', 'System'];
+  const sections = ['Main', 'Firm', 'Bid', 'DirectLink', 'Sheets', 'Courier', 'Masters', 'Admin', 'Standalone', 'System'];
 
   // All folders start collapsed on a fresh login/reload; a user's own expand/collapse choices
   // are then persisted (see below) so they aren't reset every time.
@@ -61,6 +63,7 @@ export default function Sidebar() {
     Firm: false,
     Bid: false,
     Sheets: false,
+    Courier: false,
     Masters: false,
     Admin: false,
     System: false
@@ -198,6 +201,7 @@ export default function Sidebar() {
           if (section === 'Firm') sectionIcon = <Building2 size={20} />;
           else if (section === 'Bid') sectionIcon = <Layers size={20} />;
           else if (section === 'Sheets') sectionIcon = <Table2 size={20} />;
+          else if (section === 'Courier') sectionIcon = <Truck size={20} />;
           else if (section === 'Admin') sectionIcon = <Shield size={20} />;
           else if (section === 'System') sectionIcon = <Settings size={20} />;
           

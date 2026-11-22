@@ -99,6 +99,34 @@ export async function withTransaction<T>(
   }
 }
 
+// Serialises a critical section across requests with a MySQL named lock (used to hand out courier barcode
+// numbers one at a time). The callback gets a query function bound to the connection that holds the lock.
+export async function withNamedLock<T>(
+  name: string,
+  timeoutSec: number,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  fn: (exec: (sql: string, params?: any[]) => Promise<any[]>) => Promise<T>
+): Promise<T> {
+  const connection = await getPool().getConnection()
+  try {
+    const [lockRows] = await connection.query("SELECT GET_LOCK(?, ?) AS got", [name, timeoutSec])
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    if (!(lockRows as any[])[0]?.got) throw new Error('Another shipment is being created, try again in a moment.')
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      return await fn(async (sql: string, params?: any[]) => {
+        const [rows] = await connection.execute(sql, params)
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        return rows as any[]
+      })
+    } finally {
+      await connection.query('SELECT RELEASE_LOCK(?)', [name])
+    }
+  } finally {
+    connection.release()
+  }
+}
+
 // Create new tables that don't exist yet (idempotent -- safe to run on every boot)
 async function ensureTables() {
   const tables = [
