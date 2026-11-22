@@ -118,7 +118,7 @@ const initialState: AppState = {
   currentView: 'dashboard',
   currentUser: null as unknown as User,
   darkMode: false,
-  sidebarOpen: true,
+  sidebarOpen: false,
   firms: [],
   documents: [],
   categories: [],
@@ -421,7 +421,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const parsedUser = JSON.parse(savedUser);
         if (!parsedUser.roleId && parsedUser.roleCode) parsedUser.roleId = parsedUser.roleCode;
         // Read URL view on restore so the correct page renders immediately (no flicker)
-        const VALID_VIEWS = ['dashboard','firms','documents','bids','saved-bids','bid-docs','templates','sheets','direct-link','search','expiry','categories','departments','tags','statuses','firm-types','bid-categories','item-categories','clients','users','roles','approvals','audit','reports','notifications','settings','profile','google-drive']
+        const VALID_VIEWS = ['dashboard','firms','documents','bids','saved-bids','bid-docs','templates','sheets','direct-link','search','expiry','categories','departments','tags','statuses','firm-types','bid-categories','item-categories','clients','users','roles','approvals','audit','reports','notifications','settings','profile','google-drive','courier','courier-settings']
         const urlView = window.location.pathname.replace(/^\//, '').split('/')[0]
         const initialView = VALID_VIEWS.includes(urlView) ? urlView as ViewMode : undefined
         dispatch({ type: 'RESTORE_SESSION', payload: { user: parsedUser, darkMode: savedDarkMode, initialView } });

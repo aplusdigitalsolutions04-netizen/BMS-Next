@@ -23,11 +23,11 @@
 .dark *::-webkit-scrollbar-thumb:hover { background: #64748b; }
 
 /* Text selection highlight */
-::selection { background: #3b82f6; color: #fff; }
+::selection { background: #fde68a; color: #1c1917; }
 
 /* Consistent focus ring for keyboard users */
 :focus-visible {
-  outline: 2px solid #3b82f6;
+  outline: 2px solid #57534e;
   outline-offset: 2px;
   border-radius: 4px;
 }
@@ -258,3 +258,277 @@
   background: #1f2937;
   color: #f87171;
 }
+
+/* ─────────────────────────────────────────────────────────
+   FLAT LIGHT THEME (UI only)
+   Warm neutral canvas, white cards with a thin stone border, near-black primary buttons.
+   The rules below re-skin the existing Tailwind blue/gray page markup inside <main> so every
+   tab matches the sidebar and header without touching page code.
+   ───────────────────────────────────────────────────────── */
+@keyframes slideInLeft {
+  from { opacity: 0; transform: translateX(-12px); }
+  to   { opacity: 1; transform: translateX(0); }
+}
+.animate-slide-in-left { animation: slideInLeft 0.45s cubic-bezier(.22,.61,.36,1) both; }
+
+main .bg-white.rounded-2xl, main .bg-white.rounded-xl, main .bg-white.rounded-lg {
+  border-color: #e7e5e4;
+}
+main .bg-gray-50 { background-color: #fafaf9; }
+main .bg-gray-100 { background-color: #f5f5f4; }
+main .hover\:bg-gray-50:hover { background-color: #fafaf9; }
+main .border-gray-200 { border-color: #e7e5e4; }
+
+main input:focus, main select:focus, main textarea:focus {
+  border-color: #a8a29e;
+  box-shadow: 0 0 0 3px rgba(87, 83, 78, 0.12);
+}
+
+/* Primary blue -> near-black, matching the primary button in the new design */
+main .bg-blue-600, main .bg-blue-500 { background-color: #292524; }
+main .hover\:bg-blue-700:hover, main .hover\:bg-blue-600:hover { background-color: #1c1917; }
+main .from-blue-600, main .from-blue-500, main .from-indigo-600 { --tw-gradient-from: #44403c; }
+main .to-indigo-600, main .to-blue-600, main .to-indigo-700, main .to-purple-600 { --tw-gradient-to: #1c1917; }
+main .text-blue-600, main .text-blue-500 { color: #b45309; }
+main .border-blue-500, main .border-blue-400 { border-color: #a8a29e; }
+main .ring-blue-500 { --tw-ring-color: #a8a29e; }
+
+/* Buttons: tactile press; table rows fade in */
+main button { transition: transform .15s ease, background-color .2s ease, box-shadow .2s ease; }
+main button:active:not(:disabled) { transform: scale(0.97); }
+main tbody tr { animation: fadeIn 0.3s ease both; }
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-slide-in-left, main tbody tr { animation: none !important; }
+}
+
+/* ─────────────────────────────────────────────────────────
+   SMALL SCREENS (UI only)
+   Shared safety rules so every page reflows on phones without per-page edits.
+   ───────────────────────────────────────────────────────── */
+@media (max-width: 639px) {
+  /* page title rows and toolbars wrap instead of overflowing */
+  main .flex.items-center.justify-between { flex-wrap: wrap; gap: 0.5rem; }
+  /* inputs and selects never exceed the screen */
+  main input, main select, main textarea { max-width: 100%; }
+  /* wide data tables scroll sideways inside their card rather than stretching the page */
+  main table { font-size: 0.8125rem; }
+  main .overflow-x-auto { -webkit-overflow-scrolling: touch; }
+  /* big headings scale down */
+  main h1 { font-size: 1.25rem; }
+  /* grids that hard-code 3-4 columns drop to 2 */
+  main .grid.grid-cols-3, main .grid.grid-cols-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+main { overflow-x: hidden; }
+
+/* Consistent headings / numbers across pages */
+main h1, main h2, main h3 { letter-spacing: -0.01em; }
+main .font-bold { font-weight: 600; }
+main table th { white-space: nowrap; }
+main .rounded-2xl.border { transition: box-shadow .2s ease, border-color .2s ease; }
+
+/* Dark mode: keep the flat cards readable now that light-mode borders are warm stone */
+.dark main .border-gray-200 { border-color: #1f2937; }
+
+/* ─────────────────────────────────────────────────────────
+   MOTION (UI only)
+   ───────────────────────────────────────────────────────── */
+/* sidebar: active marker grows in, icons nudge on hover */
+.nav-item { position: relative; }
+.nav-item.nav-active::before {
+  content: ''; position: absolute; left: -12px; top: 22%; bottom: 22%; width: 3px;
+  border-radius: 0 3px 3px 0; background: #d97706;
+  animation: navMarker 0.35s cubic-bezier(.22,.61,.36,1) both;
+}
+@keyframes navMarker { from { transform: scaleY(0); opacity: 0; } to { transform: scaleY(1); opacity: 1; } }
+.nav-item svg { transition: transform .2s ease; }
+.nav-item:hover svg { transform: translateX(1px) scale(1.08); }
+
+/* header icons */
+@keyframes themePop { from { transform: rotate(-80deg) scale(0.4); opacity: 0; } to { transform: rotate(0) scale(1); opacity: 1; } }
+.animate-theme-pop { animation: themePop 0.4s cubic-bezier(.34,1.56,.64,1) both; }
+@keyframes bellRing {
+  0%, 86%, 100% { transform: rotate(0); }
+  88% { transform: rotate(14deg); } 90% { transform: rotate(-12deg); } 92% { transform: rotate(9deg); }
+  94% { transform: rotate(-6deg); } 96% { transform: rotate(3deg); }
+}
+.animate-bell { animation: bellRing 7s ease-in-out infinite; transform-origin: 50% 10%; }
+
+/* cards lift on hover; sections ease in as they scroll into view (Chromium; others just show) */
+main .bg-white.rounded-2xl:hover, main .bg-gray-900.rounded-2xl:hover { box-shadow: 0 8px 24px rgba(28, 25, 23, 0.06); }
+@keyframes revealUp { from { opacity: 0; transform: translateY(22px) scale(0.985); } to { opacity: 1; transform: none; } }
+@supports (animation-timeline: view()) {
+  .scroll-reveal { animation: revealUp linear both; animation-timeline: view(); animation-range: entry 0% entry 40%; }
+}
+
+/* buttons: primary lifts, press settles */
+main .bg-blue-600:hover:not(:disabled), main .bg-blue-500:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 6px 16px rgba(28, 25, 23, 0.18); }
+
+/* table rows slide in one after another */
+@keyframes rowIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+main tbody tr { animation: rowIn 0.35s cubic-bezier(.22,.61,.36,1) both; }
+main tbody tr:nth-child(1) { animation-delay: 28ms; }
+main tbody tr:nth-child(2) { animation-delay: 56ms; }
+main tbody tr:nth-child(3) { animation-delay: 84ms; }
+main tbody tr:nth-child(4) { animation-delay: 112ms; }
+main tbody tr:nth-child(5) { animation-delay: 140ms; }
+main tbody tr:nth-child(6) { animation-delay: 168ms; }
+main tbody tr:nth-child(7) { animation-delay: 196ms; }
+main tbody tr:nth-child(8) { animation-delay: 224ms; }
+main tbody tr:nth-child(9) { animation-delay: 252ms; }
+main tbody tr:nth-child(10) { animation-delay: 280ms; }
+main tbody tr:nth-child(11) { animation-delay: 308ms; }
+main tbody tr:nth-child(12) { animation-delay: 336ms; }
+
+/* skeleton shimmer in the flat palette */
+.skeleton { background: linear-gradient(90deg, #f5f5f4 25%, #e7e5e4 50%, #f5f5f4 75%); background-size: 800px 100%; }
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-theme-pop, .animate-bell, .scroll-reveal, main tbody tr, .nav-item.nav-active::before { animation: none !important; }
+}
+
+/* ── Login page: a few quiet touches ── */
+@keyframes featureIn { from { opacity: 0; transform: translateX(-10px); } to { opacity: 1; transform: translateX(0); } }
+.animate-feature-in { animation: featureIn 0.5s cubic-bezier(.22,.61,.36,1) both; }
+@keyframes shakeX { 0%, 100% { transform: translateX(0); } 20% { transform: translateX(-6px); } 40% { transform: translateX(5px); } 60% { transform: translateX(-3px); } 80% { transform: translateX(2px); } }
+.animate-shake { animation: shakeX 0.4s ease both; }
+.btn-shine { position: relative; overflow: hidden; }
+.btn-shine::after {
+  content: ''; position: absolute; top: 0; left: -60%; width: 40%; height: 100%;
+  background: linear-gradient(100deg, transparent, rgba(255,255,255,0.35), transparent);
+  transform: skewX(-20deg); transition: left 0.6s ease;
+}
+.btn-shine:hover:not(:disabled)::after { left: 130%; }
+@media (prefers-reduced-motion: reduce) {
+  .animate-feature-in, .animate-shake { animation: none !important; }
+  .btn-shine::after { display: none; }
+}
+
+/* ─────────────────────────────────────────────────────────
+   LIGHT GLASS THEME  (warm cream, brown and amber; html.theme-glass)
+   Modelled on the "Glassy Dashboard" reel: frosted translucent cards over a warm backdrop,
+   amber highlights, blur-in page changes, bars/rings that draw in, glowing active icon.
+   Pure styling: it only restyles existing markup and is switched from the header button.
+   ───────────────────────────────────────────────────────── */
+html.theme-glass .app-canvas {
+  background:
+    radial-gradient(56rem 36rem at 6% -6%, rgba(251, 191, 120, 0.42), transparent 62%),
+    radial-gradient(50rem 36rem at 100% 8%, rgba(214, 185, 154, 0.40), transparent 62%),
+    radial-gradient(54rem 40rem at 52% 112%, rgba(180, 120, 80, 0.26), transparent 62%),
+    #f7f1ea;
+  background-attachment: fixed;
+}
+
+@keyframes orbDrift {
+  0%   { transform: translate(0, 0) scale(1); }
+  50%  { transform: translate(46px, -34px) scale(1.12); }
+  100% { transform: translate(0, 0) scale(1); }
+}
+.glass-orb { position: fixed; z-index: -1; border-radius: 9999px; filter: blur(72px); pointer-events: none; opacity: 0.55; }
+.glass-orb-1 { top: -8%; left: 22%; width: 24rem; height: 24rem; background: #fdba74; animation: orbDrift 18s ease-in-out infinite; }
+.glass-orb-2 { bottom: -12%; right: 4%; width: 26rem; height: 26rem; background: #c9a27e; animation: orbDrift 23s ease-in-out infinite reverse; }
+.glass-orb-3 { top: 42%; right: 32%; width: 18rem; height: 18rem; background: #e8b98a; animation: orbDrift 27s ease-in-out infinite; }
+
+/* sidebar + header: frosted warm glass */
+html.theme-glass aside, html.theme-glass header.sticky {
+  background-color: rgba(255, 250, 244, 0.58);
+  border-color: rgba(255, 255, 255, 0.8);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  backdrop-filter: blur(20px) saturate(160%);
+}
+html.theme-glass aside { box-shadow: 8px 0 30px rgba(120, 72, 40, 0.07); }
+html.theme-glass .nav-item.nav-active {
+  background: linear-gradient(90deg, rgba(234, 122, 26, 0.20), rgba(120, 72, 40, 0.06));
+  color: #7a3e12;
+  animation: glassPill 3.2s ease-in-out infinite;
+}
+html.theme-glass .nav-item.nav-active::before { background: linear-gradient(180deg, #f59e0b, #b45309); }
+html.theme-glass .nav-item:not(.nav-active):hover { background: rgba(234, 122, 26, 0.09); }
+@keyframes glassPill { 0%, 100% { box-shadow: 0 2px 10px rgba(234, 122, 26, 0.14); } 50% { box-shadow: 0 4px 18px rgba(234, 122, 26, 0.32); } }
+html.theme-glass .nav-item.nav-active svg { color: #c2570c; animation: iconBob 2.6s ease-in-out infinite; }
+@keyframes iconBob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-2px); } }
+
+/* cards */
+html.theme-glass main .bg-white.rounded-2xl,
+html.theme-glass main .bg-white.rounded-xl,
+html.theme-glass main .bg-white.rounded-lg {
+  background-color: rgba(255, 252, 248, 0.60);
+  border-color: rgba(255, 255, 255, 0.85);
+  -webkit-backdrop-filter: blur(18px) saturate(165%);
+  backdrop-filter: blur(18px) saturate(165%);
+  box-shadow: 0 8px 30px rgba(120, 72, 40, 0.09);
+}
+html.theme-glass main .bg-white.rounded-2xl:hover { box-shadow: 0 16px 40px rgba(120, 72, 40, 0.18); }
+html.theme-glass main .fixed .bg-white { background-color: rgba(255, 252, 248, 0.96); }
+html.theme-glass main .bg-gray-50 { background-color: rgba(255, 250, 244, 0.45); }
+html.theme-glass main .bg-gray-100 { background-color: rgba(245, 232, 218, 0.6); }
+html.theme-glass main thead tr { background-color: rgba(250, 240, 230, 0.7); }
+html.theme-glass main tbody tr:hover { background-color: rgba(234, 122, 26, 0.07); }
+
+/* motion, as in the reel ------------------------------------------------ */
+/* every page change: the whole page blurs in, like the frosted cross-fade between screens */
+@keyframes pageBlurIn {
+  from { opacity: 0; filter: blur(14px); transform: translateY(16px) scale(0.985); }
+  to   { opacity: 1; filter: blur(0); transform: none; }
+}
+html.theme-glass .animate-page-in { animation: pageBlurIn 0.7s cubic-bezier(.22,.9,.3,1) both; }
+/* cards rise out of a blur one after another */
+@keyframes glassIn {
+  from { opacity: 0; transform: translateY(18px) scale(0.96); filter: blur(9px); }
+  to   { opacity: 1; transform: none; filter: blur(0); }
+}
+html.theme-glass .animate-card-in { animation: glassIn 0.7s cubic-bezier(.22,.9,.3,1) both; }
+@supports (animation-timeline: view()) {
+  html.theme-glass .scroll-reveal { animation: glassIn linear both; animation-timeline: view(); animation-range: entry 0% entry 45%; }
+}
+/* table rows fade up in sequence */
+html.theme-glass main tbody tr { animation: rowIn 0.5s cubic-bezier(.22,.9,.3,1) both; }
+/* waving hand beside the greeting */
+@keyframes waveHand {
+  0%, 60%, 100% { transform: rotate(0); }
+  10% { transform: rotate(16deg); } 20% { transform: rotate(-8deg); } 30% { transform: rotate(16deg); }
+  40% { transform: rotate(-4deg); } 50% { transform: rotate(10deg); }
+}
+.animate-wave { display: inline-block; transform-origin: 70% 75%; animation: waveHand 2.4s ease-in-out 0.9s 2; }
+/* stat cards: light sweep across on hover */
+html.theme-glass .stat-card::after {
+  content: ''; position: absolute; top: 0; left: -70%; width: 45%; height: 100%; pointer-events: none;
+  background: linear-gradient(100deg, transparent, rgba(255, 255, 255, 0.8), transparent);
+  transform: skewX(-18deg); transition: left 0.7s ease;
+}
+html.theme-glass .stat-card:hover::after { left: 130%; }
+/* icon circle pops on hover */
+html.theme-glass .stat-card > div:first-child { transition: transform .3s cubic-bezier(.34,1.56,.64,1); }
+html.theme-glass .stat-card:hover > div:first-child { transform: scale(1.12) rotate(-4deg); }
+
+/* accents: blue/stone -> warm brown with amber highlights */
+html.theme-glass main .bg-blue-600, html.theme-glass main .bg-blue-500 {
+  background-color: #5b3a29; background-image: linear-gradient(135deg, #7a5039, #3d2a1f);
+}
+html.theme-glass main .hover\:bg-blue-700:hover, html.theme-glass main .hover\:bg-blue-600:hover { background-color: #3d2a1f; }
+html.theme-glass main .bg-blue-600:hover:not(:disabled), html.theme-glass main .bg-blue-500:hover:not(:disabled) {
+  box-shadow: 0 8px 22px rgba(91, 58, 41, 0.35);
+}
+html.theme-glass main .from-blue-600, html.theme-glass main .from-blue-500, html.theme-glass main .from-indigo-600 { --tw-gradient-from: #7a5039; }
+html.theme-glass main .to-indigo-600, html.theme-glass main .to-blue-600, html.theme-glass main .to-indigo-700, html.theme-glass main .to-purple-600 { --tw-gradient-to: #3d2a1f; }
+html.theme-glass main .text-blue-600, html.theme-glass main .text-blue-500, html.theme-glass main .text-amber-700 { color: #b45309; }
+html.theme-glass main input:focus, html.theme-glass main select:focus, html.theme-glass main textarea:focus {
+  border-color: #e0a36b; box-shadow: 0 0 0 3px rgba(234, 122, 26, 0.20);
+}
+html.theme-glass ::selection { background: #fed7aa; color: #431407; }
+html.theme-glass :focus-visible { outline-color: #ea7a1a; }
+
+@media (prefers-reduced-motion: reduce) {
+  .glass-orb, .animate-wave, html.theme-glass .nav-item.nav-active, html.theme-glass .nav-item.nav-active svg,
+  html.theme-glass .animate-card-in, html.theme-glass .animate-page-in { animation: none !important; }
+  html.theme-glass .stat-card::after { display: none; }
+}
+
+/* warm the cool-coloured stat icons (violet / pink / blue) to match the amber glass look */
+html.theme-glass .stat-card > div:first-child.bg-violet-50,
+html.theme-glass .stat-card > div:first-child.bg-pink-50,
+html.theme-glass .stat-card > div:first-child.bg-blue-50 { background-color: rgba(234, 122, 26, 0.13); color: #c2570c; }
+
+/* sidebar labels ease in when the rail widens on hover */
+.sb-fade { animation: fadeIn 0.28s ease both; }
+@media (prefers-reduced-motion: reduce) { .sb-fade { animation: none; } }

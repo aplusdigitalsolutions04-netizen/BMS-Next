@@ -1,7 +1,7 @@
 'use client'
 
 import { useApp } from '../../store/AppContext';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ChevronUp, ChevronDown, Inbox } from 'lucide-react';
 import { useState } from 'react';
 
 interface Column<T> {
@@ -56,7 +56,7 @@ export default function DataTable<T extends { id: string }>({
       <div className="overflow-x-auto">
         <table className="w-full">
           <thead>
-            <tr className={`border-b ${darkMode ? 'border-gray-700' : 'border-gray-200'}`}>
+            <tr className={`border-b ${darkMode ? 'border-gray-700 bg-gray-900/40' : 'border-stone-200 bg-stone-50/80'}`}>
               {showSerial && (
                 <th className={`px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider w-12 ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>
                   #
@@ -67,14 +67,14 @@ export default function DataTable<T extends { id: string }>({
                   key={col.key}
                   className={`px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider ${
                     darkMode ? 'text-gray-400' : 'text-gray-500'
-                  } ${col.sortable !== false ? 'cursor-pointer select-none hover:text-blue-500' : ''}`}
+                  } ${col.sortable !== false ? (darkMode ? 'cursor-pointer select-none hover:text-white' : 'cursor-pointer select-none hover:text-stone-800') : ''}`}
                   style={col.width ? { width: col.width } : undefined}
                   onClick={() => col.sortable !== false && toggleSort(col.key)}
                 >
                   <span className="flex items-center gap-1">
                     {col.label}
                     {sortKey === col.key && (
-                      <span className="text-blue-500">{sortDir === 'asc' ? '^' : 'v'}</span>
+                      <span className={darkMode ? 'text-white' : 'text-stone-800'}>{sortDir === 'asc' ? <ChevronUp size={13} /> : <ChevronDown size={13} />}</span>
                     )}
                   </span>
                 </th>
@@ -87,7 +87,12 @@ export default function DataTable<T extends { id: string }>({
                 <td colSpan={columns.length + (showSerial ? 1 : 0)} className={`px-4 py-12 text-center text-sm ${
                   darkMode ? 'text-gray-500' : 'text-gray-400'
                 }`}>
-                  {emptyMessage}
+                  <div className="flex flex-col items-center gap-2">
+                    <span className={`w-11 h-11 rounded-full flex items-center justify-center ${darkMode ? 'bg-gray-800' : 'bg-stone-100'}`}>
+                      <Inbox size={20} />
+                    </span>
+                    {emptyMessage}
+                  </div>
                 </td>
               </tr>
             ) : (
@@ -98,7 +103,7 @@ export default function DataTable<T extends { id: string }>({
                   className={`border-b transition ${
                     darkMode
                       ? 'border-gray-700/50 hover:bg-gray-700/30'
-                      : 'border-gray-100 hover:bg-gray-50'
+                      : 'border-stone-100 hover:bg-stone-50'
                   } ${onRowClick ? 'cursor-pointer' : ''}`}
                 >
                   {showSerial && (
@@ -150,7 +155,7 @@ export default function DataTable<T extends { id: string }>({
                   onClick={() => setPage(pageNum)}
                   className={`w-9 h-9 rounded-lg text-sm font-medium transition ${
                     page === pageNum
-                      ? 'bg-blue-600 text-white'
+                      ? 'bg-stone-800 text-white'
                       : darkMode ? 'text-gray-400 hover:bg-gray-700' : 'text-gray-600 hover:bg-gray-100'
                   }`}
                 >

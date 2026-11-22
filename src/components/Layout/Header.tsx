@@ -1,19 +1,31 @@
 'use client'
 
 import { useApp } from '../../store/AppContext';
-import { Search, Bell, Moon, Sun, LogOut, User, Menu } from 'lucide-react';
+import { Search, Bell, Moon, Sun, LogOut, User, Menu, Sparkles } from 'lucide-react';
 import { logAudit } from '../../utils/auditLogger';
 import { useState, useRef, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import branding from '../../config/branding';
+import { menuItems } from './Sidebar';
+import CommandPalette from './CommandPalette';
+import { useUiTheme, setUiTheme } from '../../hooks/useUiTheme';
 
-export default function Header() {
+export default function Header({ onMenuClick }: { onMenuClick?: () => void }) {
   const { state, dispatch } = useApp();
   const router = useRouter();
-  const { darkMode, currentUser, notifications, globalSearch } = state;
+  const { darkMode, currentUser, notifications, globalSearch, currentView } = state;
+  const extraTitles: Record<string, string> = { notifications: 'Notifications', 'google-drive': 'Google Drive', profile: 'My Profile' };
+  const pageTitle = extraTitles[currentView] || menuItems.find(m => m.id === currentView)?.label?.trim() || 'Dashboard';
+  const appLabel = state.systemSettings?.appName || branding.appName;
+  // Small line under the title: which sidebar group this page lives in (Bids, Firm, Settings...).
+  const groupLabels: Record<string, string> = { Main: 'Overview', Firm: 'Firm', Bid: 'Bids', DirectLink: 'Tools', Sheets: 'Tools', Courier: 'Courier', Masters: 'Masters', Admin: 'Admin', Standalone: 'Review', System: 'Settings' };
+  const section = currentView === 'notifications' || currentView === 'google-drive' ? 'System' : menuItems.find(m => m.id === currentView)?.section;
+  const crumb = section ? groupLabels[section] : appLabel;
   const unreadCount = notifications.filter(n => !n.isRead).length;
   const [showNotifDrop, setShowNotifDrop] = useState(false);
   const [showUserDrop, setShowUserDrop] = useState(false);
+  const [showPalette, setShowPalette] = useState(false);
+  const uiTheme = useUiTheme();
   // Local input state -- typing here must NOT re-render the whole app on every keystroke.
   // We only push to global state when the user actually searches (Enter).
   const [searchText, setSearchText] = useState(globalSearch);
@@ -21,6 +33,15 @@ export default function Header() {
   const userRef = useRef<HTMLDivElement>(null);
   // Keep local input in sync if global search is changed elsewhere
   useEffect(() => { setSearchText(globalSearch); }, [globalSearch]);
+
+  // Ctrl/Cmd + K opens the quick-jump palette from anywhere.
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setShowPalette(p => !p); }
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   useEffect(() => {
     function handleClick(e: MouseEvent) {
@@ -34,23 +55,30 @@ export default function Header() {
   const role = state.roles.find(r => r.id === currentUser.roleId);
 
   return (
-    <header className={`h-16 border-b flex items-center justify-between px-6 sticky top-0 z-40 backdrop-blur-md ${
-      darkMode ? 'bg-gray-900/85 border-gray-700' : 'bg-white/85 border-gray-200'
+    <header className={`h-16 flex items-center justify-between gap-2 sm:gap-4 px-3 sm:px-6 sticky top-0 z-30 border-b ${
+      darkMode ? 'bg-gray-900 border-gray-800' : 'bg-white border-stone-200'
     }`}>
-      {/* Left: hamburger + search */}
-      <div className="flex items-center gap-4 flex-1">
+      {/* Left: hamburger + page title */}
+      <div className="flex items-center gap-4 min-w-0">
         <button
-          onClick={() => dispatch({ type: 'TOGGLE_SIDEBAR' })}
+          onClick={onMenuClick}
+          aria-label="Open menu"
           className={`lg:hidden p-2 rounded-lg ${darkMode ? 'text-gray-400 hover:bg-gray-800' : 'text-gray-500 hover:bg-gray-100'}`}
         >
           <Menu size={20} />
         </button>
+        <div className="min-w-0">
+          <h1 className={`text-lg font-semibold leading-tight truncate ${darkMode ? 'text-white' : 'text-stone-900'}`}>{pageTitle}</h1>
+          <p className={`text-[11px] font-medium tracking-wider uppercase truncate ${darkMode ? 'text-gray-500' : 'text-stone-500'}`}>{crumb}</p>
+        </div>
+      </div>
 
-        {/* Search bar */}
-        <div className={`flex items-center gap-2 px-4 py-2 rounded-xl max-w-md w-full border transition-all duration-200 ${
+      {/* Search bar */}
+      <div className="flex-1 hidden sm:flex justify-center min-w-0">
+        <div className={`flex items-center gap-2 px-4 py-2 rounded-full max-w-md w-full border transition-all duration-200 ${
           darkMode
-            ? 'bg-gray-800 text-gray-300 border-transparent focus-within:border-blue-500 focus-within:bg-gray-800/80 focus-within:shadow-lg focus-within:shadow-blue-500/10'
-            : 'bg-gray-100 text-gray-600 border-transparent focus-within:border-blue-400 focus-within:bg-white focus-within:shadow-lg focus-within:shadow-blue-500/10'
+            ? 'bg-gray-800 text-gray-300 border-gray-700 focus-within:border-gray-500'
+            : 'bg-stone-50 text-stone-600 border-stone-200 focus-within:border-stone-400 focus-within:bg-white'
         }`}>
           <Search size={18} className="flex-shrink-0 opacity-50" />
           <input
@@ -65,14 +93,45 @@ export default function Header() {
               }
             }}
             className={`bg-transparent outline-none w-full text-sm ${
-              darkMode ? 'text-white placeholder-gray-500' : 'text-gray-800 placeholder-gray-400'
+              darkMode ? 'text-white placeholder-gray-500' : 'text-stone-800 placeholder-stone-400'
             }`}
           />
+          <button
+            type="button"
+            onClick={() => setShowPalette(true)}
+            title="Quick jump (Ctrl K)"
+            className={`hidden md:inline-flex flex-shrink-0 text-[10px] font-medium px-1.5 py-0.5 rounded border transition ${
+              darkMode ? 'border-gray-600 text-gray-400 hover:text-white' : 'border-stone-300 text-stone-500 hover:text-stone-800'
+            }`}
+          >
+            Ctrl K
+          </button>
         </div>
       </div>
 
       {/* Right: actions */}
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-0.5 sm:gap-2 ml-auto sm:ml-0">
+        <button
+          onClick={() => router.push('/search')}
+          aria-label="Search"
+          className={`sm:hidden p-2.5 rounded-xl transition ${darkMode ? 'text-gray-400 hover:bg-gray-800' : 'text-gray-500 hover:bg-gray-100'}`}
+        >
+          <Search size={20} />
+        </button>
+        {/* Look: light glass <-> flat (light mode only) */}
+        {!darkMode && (
+          <button
+            onClick={() => setUiTheme(uiTheme === 'glass' ? 'flat' : 'glass')}
+            title={uiTheme === 'glass' ? 'Switch to flat look' : 'Switch to glass look'}
+            aria-label="Switch look"
+            className={`hidden sm:inline-flex p-2.5 rounded-xl transition ${
+              uiTheme === 'glass' ? 'text-amber-700 hover:bg-amber-50' : 'text-gray-500 hover:bg-gray-100'
+            }`}
+          >
+            <Sparkles size={20} />
+          </button>
+        )}
+
         {/* Dark Mode Toggle */}
         <button
           onClick={() => dispatch({ type: 'TOGGLE_DARK_MODE' })}
@@ -81,7 +140,7 @@ export default function Header() {
           }`}
           title="Toggle dark mode"
         >
-          {darkMode ? <Sun size={20} /> : <Moon size={20} />}
+          <span key={String(darkMode)} className="inline-flex animate-theme-pop">{darkMode ? <Sun size={20} /> : <Moon size={20} />}</span>
         </button>
 
         {/* Notifications */}
@@ -92,7 +151,7 @@ export default function Header() {
               darkMode ? 'text-gray-400 hover:bg-gray-800' : 'text-gray-500 hover:bg-gray-100'
             }`}
           >
-            <Bell size={20} />
+            <Bell size={20} className={unreadCount > 0 ? 'animate-bell' : ''} />
             {unreadCount > 0 && (
               <span className="absolute top-1 right-1 w-5 h-5 bg-red-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center animate-badge-pulse">
                 {unreadCount}
@@ -101,7 +160,7 @@ export default function Header() {
           </button>
 
           {showNotifDrop && (
-            <div className={`absolute right-0 top-12 w-96 rounded-2xl shadow-2xl border z-50 animate-pop-in ${
+            <div className={`absolute -right-14 sm:right-0 top-12 w-[calc(100vw-1.5rem)] sm:w-96 max-w-sm rounded-2xl shadow-2xl border z-50 animate-pop-in ${
               darkMode ? 'bg-gray-800 border-gray-700' : 'bg-white border-gray-200'
             }`}>
               <div className={`flex items-center justify-between px-5 py-3 border-b ${
@@ -159,14 +218,14 @@ export default function Header() {
         <div ref={userRef} className="relative">
           <button
             onClick={() => setShowUserDrop(!showUserDrop)}
-            className={`flex items-center gap-3 pl-3 pr-4 py-1.5 rounded-xl transition ${
+            className={`flex items-center gap-3 pl-1.5 pr-1.5 sm:pl-3 sm:pr-4 py-1.5 rounded-xl transition ${
               darkMode ? 'hover:bg-gray-800' : 'hover:bg-gray-100'
             }`}
           >
             <div className="w-9 h-9 rounded-xl overflow-hidden flex-shrink-0">
               {currentUser.avatar
                 ? <img src={currentUser.avatar} alt="avatar" className="w-full h-full object-cover" />
-                : <div className="w-full h-full bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center text-white font-semibold text-sm">
+                : <div className="w-full h-full bg-gradient-to-br from-stone-600 to-stone-800 flex items-center justify-center text-white font-semibold text-sm">
                     {currentUser.fullName.split(' ').map(n => n[0]).join('').slice(0, 2)}
                   </div>
               }
@@ -218,6 +277,7 @@ export default function Header() {
           )}
         </div>
       </div>
+      <CommandPalette open={showPalette} onClose={() => setShowPalette(false)} />
     </header>
   );
 }

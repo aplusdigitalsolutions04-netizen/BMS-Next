@@ -34,7 +34,10 @@ export default function BidManagement() {
   function setActiveTab(tab: 'analyzer' | 'saved' | 'bid-docs') {
     setActiveTabState(tab);
     const view = tab === 'saved' ? 'saved-bids' : tab === 'bid-docs' ? 'bid-docs' : 'bids';
-    if (state.currentView !== view) router.push(`/${view}`);
+    if (state.currentView !== view) {
+      dispatch({ type: 'SET_VIEW', payload: view });
+      router.push(`/${view}`);
+    }
   }
 
   // Shared state

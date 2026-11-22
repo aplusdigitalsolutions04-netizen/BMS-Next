@@ -35,7 +35,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           {children}
           <Toaster
             position="top-right"
-            toastOptions={{ duration: 4000, style: { background: '#333', color: '#fff' } }}
+            toastOptions={{ duration: 4000, style: { background: '#1c1917', color: '#fff', borderRadius: '14px', fontSize: '14px', padding: '12px 16px', boxShadow: '0 10px 30px rgba(0,0,0,0.18)' }, success: { iconTheme: { primary: '#22c55e', secondary: '#fff' } }, error: { iconTheme: { primary: '#ef4444', secondary: '#fff' } } }}
           />
         </AppProvider>
       </body>

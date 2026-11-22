@@ -1,10 +1,14 @@
 'use client'
 
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
 import { useApp } from '@/src/store/AppContext'
 import Sidebar from '@/src/components/Layout/Sidebar'
 import Header from '@/src/components/Layout/Header'
+import RouteProgress from '@/src/components/Layout/RouteProgress'
+import Shortcuts from '@/src/components/Layout/Shortcuts'
+import PageSkeleton from '@/src/components/UI/PageSkeleton'
+import { useUiTheme } from '@/src/hooks/useUiTheme'
 import { hasTabAccess } from '@/src/utils/permissions'
 
 // Every real page route under here (dashboard, firms, documents, ...) shares this one
@@ -15,7 +19,7 @@ import { hasTabAccess } from '@/src/utils/permissions'
 const VALID_VIEWS = [
   'dashboard', 'firms', 'documents', 'bids', 'saved-bids', 'bid-docs', 'templates', 'sheets', 'direct-link',
   'search', 'expiry', 'categories', 'departments', 'tags', 'statuses', 'firm-types', 'bid-categories', 'item-categories', 'clients',
-  'users', 'roles', 'approvals', 'audit', 'reports', 'notifications', 'settings', 'profile', 'google-drive',
+  'users', 'roles', 'approvals', 'audit', 'reports', 'notifications', 'settings', 'profile', 'google-drive', 'courier', 'courier-settings',
 ]
 
 export default function AppShellLayout({ children }: { children: React.ReactNode }) {
@@ -23,7 +27,17 @@ export default function AppShellLayout({ children }: { children: React.ReactNode
   const { darkMode, isAuthenticated, isHydrated, isDataLoading, currentUser } = state
   const pathname = usePathname()
   const router = useRouter()
+  // Light glass look is only for light mode; dark mode keeps its own dark palette.
+  const uiTheme = useUiTheme()
+  const glass = uiTheme === 'glass' && !darkMode
+  useEffect(() => {
+    document.documentElement.classList.toggle('theme-glass', glass)
+    return () => document.documentElement.classList.remove('theme-glass')
+  }, [glass])
   const view = pathname.replace(/^\//, '').split('/')[0]
+  // Phones show the sidebar as a slide-in drawer; it closes itself after every navigation.
+  const [mobileNavOpen, setMobileNavOpen] = useState(false)
+  useEffect(() => { setMobileNavOpen(false) }, [pathname])
 
   // Keep state.currentView in sync with the real route -- everything that already reads
   // it (Sidebar highlighting, badges, the Bids/Settings in-page tab sync) keeps working
@@ -56,17 +70,26 @@ export default function AppShellLayout({ children }: { children: React.ReactNode
   }
 
   return (
-    <div className={`flex min-h-screen ${darkMode ? 'bg-gray-950 text-gray-100' : 'bg-gray-50 text-gray-900'}`}>
-      <Sidebar />
+    <div className={`app-canvas relative isolate flex min-h-screen ${darkMode ? 'bg-gray-950 text-gray-100' : 'bg-[#f6f5f3] text-stone-900'}`}>
+      {glass && (
+        <>
+          <div className="glass-orb glass-orb-1" aria-hidden />
+          <div className="glass-orb glass-orb-2" aria-hidden />
+          <div className="glass-orb glass-orb-3" aria-hidden />
+        </>
+      )}
+      <RouteProgress />
+      <Shortcuts />
+      {mobileNavOpen && (
+        <div className="lg:hidden fixed inset-0 z-40 bg-black/40 animate-fade-in" style={{ animationDuration: '0.2s' }} onClick={() => setMobileNavOpen(false)} />
+      )}
+      <Sidebar mobileOpen={mobileNavOpen} onMobileClose={() => setMobileNavOpen(false)} />
       <div className="flex-1 flex flex-col min-w-0">
-        <Header />
-        <main className="flex-1 p-6 overflow-y-auto relative">
+        <Header onMenuClick={() => setMobileNavOpen(true)} />
+        <main className="flex-1 p-4 sm:p-6 overflow-y-auto relative">
           {isDataLoading && (
-            <div className="absolute inset-0 z-10 flex items-center justify-center bg-white/60 dark:bg-gray-900/60 backdrop-blur-sm">
-              <div className="flex flex-col items-center gap-3">
-                <div className="w-10 h-10 border-4 border-blue-500 border-t-transparent rounded-full animate-spin" />
-                <span className="text-sm font-medium text-gray-500">Loading data...</span>
-              </div>
+            <div className={`absolute inset-0 z-10 p-4 sm:p-6 overflow-hidden ${darkMode ? 'bg-gray-950' : 'bg-[#f6f5f3]'}`}>
+              <PageSkeleton darkMode={darkMode} />
             </div>
           )}
           <div key={pathname} className="animate-page-in" onAnimationEnd={(e) => { e.currentTarget.style.animation = 'none' }}>

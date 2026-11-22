@@ -51,7 +51,7 @@ function LoginScreen() {
   const chipIcons = [<Bot size={14} />, <Shield size={14} />, <Bell size={14} />, <FileText size={14} />]
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-[#f4f7f6] via-[#e2e8f0] to-[#cbd5e1] flex items-center justify-center py-12 px-4 sm:px-6 lg:px-8 font-sans relative overflow-hidden">
+    <div className="min-h-screen bg-gradient-to-br from-[#f6fbf8] via-[#e9f6ee] to-[#d3ecdf] flex items-center justify-center py-12 px-4 sm:px-6 lg:px-8 font-sans relative overflow-hidden">
 
       {/* Animated background blobs */}
       <div className="animate-pulse-blob absolute top-[-10%] left-[-10%] w-96 h-96 rounded-full mix-blend-multiply filter blur-3xl opacity-20 pointer-events-none"
@@ -71,7 +71,7 @@ function LoginScreen() {
             </h5>
           </div>
 
-          <h1 className="text-4xl lg:text-6xl font-black text-slate-800 leading-tight tracking-tight">
+          <h1 className="text-4xl lg:text-6xl font-black text-neutral-900 leading-tight tracking-tight">
             {branding.loginHeadlinePre}{' '}
             <span style={{ color: branding.accentColor }}>{branding.loginHeadlineAccent}</span>{' '}
             {branding.loginHeadlinePost}
@@ -79,7 +79,7 @@ function LoginScreen() {
 
           <div className="text-slate-600 text-base lg:text-lg max-w-md leading-relaxed font-medium space-y-2">
             {branding.loginFeatures.map((f, i) => (
-              <div key={i} className="flex items-center gap-2">
+              <div key={i} className="animate-feature-in flex items-center gap-2" style={{ animationDelay: `${0.5 + i * 0.09}s` }}>
                 <Check size={14} style={{ color: branding.accentColor }} className="shrink-0" strokeWidth={3} />
                 <span>{f}</span>
               </div>
@@ -88,7 +88,7 @@ function LoginScreen() {
 
           <div className="flex flex-wrap gap-3 pt-2">
             {branding.loginChips.map((label, i) => (
-              <div key={i} className="flex items-center gap-2 bg-white/50 backdrop-blur-sm px-4 py-2 rounded-full border border-white shadow-sm">
+              <div key={i} className="flex items-center gap-2 bg-white/60 backdrop-blur-sm px-4 py-2 rounded-full border border-white shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md">
                 <span style={{ color: branding.accentColor }}>{chipIcons[i % chipIcons.length]}</span>
                 <span className="text-[10px] font-bold text-slate-700 uppercase tracking-wider">{label}</span>
               </div>
@@ -115,7 +115,7 @@ function LoginScreen() {
                   </>
                 )}
               </div>
-              <h4 className="animate-back-in-right text-2xl font-black text-slate-800 tracking-tight whitespace-nowrap">
+              <h4 className="animate-back-in-right text-2xl font-black text-neutral-900 tracking-tight whitespace-nowrap">
                 LOG IN
               </h4>
             </div>
@@ -155,7 +155,7 @@ function LoginScreen() {
                 </div>
               </div>
 
-              {error && <p className="text-red-500 text-sm font-medium">{error}</p>}
+              {error && <p key={error + String(loading)} className="animate-shake text-red-500 text-sm font-medium">{error}</p>}
 
               <div className="flex flex-col space-y-3 pt-1">
                 <button
@@ -164,7 +164,7 @@ function LoginScreen() {
                   style={{ backgroundColor: branding.accentColor }}
                   onMouseEnter={e => !loading && ((e.currentTarget as HTMLElement).style.backgroundColor = branding.accentDark)}
                   onMouseLeave={e => ((e.currentTarget as HTMLElement).style.backgroundColor = branding.accentColor)}
-                  className="w-full flex justify-center py-3 px-4 border border-transparent text-sm font-bold rounded-xl text-white focus:outline-none transition-all shadow-lg active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed uppercase tracking-widest"
+                  className="btn-shine w-full flex justify-center py-3 px-4 border border-transparent text-sm font-bold rounded-xl text-white focus:outline-none transition-all shadow-lg active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed uppercase tracking-widest"
                 >
                   {loading ? <Loader2 className="animate-spin" size={20} /> : 'LOG IN'}
                 </button>

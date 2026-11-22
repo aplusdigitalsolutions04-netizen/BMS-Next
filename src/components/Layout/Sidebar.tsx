@@ -1,14 +1,15 @@
 'use client'
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useApp } from '../../store/AppContext';
 import type { ViewMode } from '../../types';
 import branding from '../../config/branding';
+import { NAV_START_EVENT } from './RouteProgress';
 import {
   LayoutDashboard, Building2, FileText, FolderOpen, Users, Shield,
   ClipboardList, BarChart3, Search, Settings, Tag, Layers,
-  Clock, ChevronLeft, ChevronRight, FileCode2, ShieldCheck, Table2, ChevronDown, Link2, Bot
+  Clock, Bell, HardDrive, X, Pin, PinOff, Truck, KeyRound, ChevronLeft, ChevronRight, FileCode2, ShieldCheck, Table2, ChevronDown, Link2, Bot
 } from 'lucide-react';
 
 export const menuItems: { id: ViewMode; label: string; icon: React.ReactNode; section: string }[] = [
@@ -23,6 +24,8 @@ export const menuItems: { id: ViewMode; label: string; icon: React.ReactNode; se
   { id: 'bid-docs', label: 'Bid Documents', icon: <FileText size={20} />, section: 'Bid' },
   { id: 'direct-link', label: 'Direct Link', icon: <Link2 size={20} />, section: 'DirectLink' },
   { id: 'sheets', label: 'Sheets', icon: <Table2 size={20} />, section: 'Sheets' },
+  { id: 'courier', label: 'India Post', icon: <Truck size={20} />, section: 'Courier' },
+  { id: 'courier-settings', label: 'Courier Settings', icon: <KeyRound size={20} />, section: 'Courier' },
   { id: 'categories', label: 'Document Categories', icon: <FolderOpen size={20} />, section: 'Masters' },
   { id: 'departments', label: 'Departments ', icon: <Layers size={20} />, section: 'Masters' },
   { id: 'tags', label: 'Tag Master', icon: <Tag size={20} />, section: 'Masters' },
@@ -41,9 +44,25 @@ export const menuItems: { id: ViewMode; label: string; icon: React.ReactNode; se
   { id: 'settings', label: 'Settings', icon: <Settings size={20} />, section: 'System' },
 ];
 
-export default function Sidebar() {
+export default function Sidebar({ mobileOpen = false, onMobileClose }: { mobileOpen?: boolean; onMobileClose?: () => void }) {
   const { state, dispatch } = useApp();
-  const { currentView, sidebarOpen, darkMode, notifications } = state;
+  const { currentView, darkMode, notifications } = state;
+  // Desktop: the sidebar rests as a narrow icon rail and widens while the cursor is over it, unless
+  // the user pins it open (state.sidebarOpen). Widening pushes the page over (it never covers it).
+  // Phones use the slide-in drawer, always shown wide.
+  const pinned = state.sidebarOpen;
+  const [hovered, setHovered] = useState(false);
+  const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (hoverTimer.current) clearTimeout(hoverTimer.current); }, []);
+  function hoverIn() {
+    if (hoverTimer.current) clearTimeout(hoverTimer.current);
+    hoverTimer.current = setTimeout(() => setHovered(true), 90);   // ignore a cursor just passing by
+  }
+  function hoverOut() {
+    if (hoverTimer.current) clearTimeout(hoverTimer.current);
+    hoverTimer.current = setTimeout(() => setHovered(false), 160);
+  }
+  const sidebarOpen = pinned || mobileOpen || hovered;
   const unreadCount = notifications.filter(n => !n.isRead).length;
   const router = useRouter();
 
@@ -52,16 +71,35 @@ export default function Sidebar() {
   // router.push is all navigation needs -- state.currentView stays in sync via the pathname
   // watcher in app/(app)/layout.tsx.
   function navigateTo(id: string) {
+    if (currentView !== id) window.dispatchEvent(new Event(NAV_START_EVENT));
     router.push(`/${id}`);
   }
 
-  const sections = ['Main', 'Firm', 'Bid', 'DirectLink', 'Sheets', 'Masters', 'Admin', 'Standalone', 'System'];
+  const sections = ['Main', 'Firm', 'Bid', 'DirectLink', 'Sheets', 'Courier', 'Masters', 'Admin', 'Standalone', 'System'];
 
-  // All folders start collapsed on a fresh login/reload; a user's own expand/collapse choices
-  // are then persisted (see below) so they aren't reset every time.
+  // The "System" folder is the Settings page and its in-page tabs. They are listed here (not in
+  // menuItems) so the role/permission screens, which iterate menuItems, are unaffected.
+  const settingsSubItems: { id: ViewMode; label: string; icon: React.ReactNode }[] = [
+    { id: 'settings', label: 'General', icon: <Settings size={20} /> },
+    { id: 'notifications', label: 'Notifications', icon: <Bell size={20} /> },
+    { id: 'google-drive', label: 'Google Drive', icon: <HardDrive size={20} /> },
+  ];
+
+  const SECTION_CAPTIONS: Record<string, string> = {
+    Main: 'Overview', Firm: 'Firm', Bid: 'Bids', DirectLink: 'Tools',
+    Courier: 'Courier', Masters: 'Masters', Admin: 'Admin', Standalone: 'Review', System: 'Settings',
+  };
+  const FOLDING_SECTIONS = ['Firm', 'Bid', 'Courier', 'Masters', 'Admin', 'System'];
+
+  const expiryCount = state.expiryAlerts.filter(a => !a.isAcknowledged).length;
+  const pendingApprovals = state.documents.filter(d => !d.isDeleted && d.approvalStatus === 'PENDING' && d.bidDocumentId).length;
+
+  // Firm and Bid start open (they hold the daily-use pages); the rest start collapsed. A user's
+  // own expand/collapse choices are then persisted (see below) so they aren't reset every time.
   const DEFAULT_EXPANDED_SECTIONS: Record<string, boolean> = {
-    Firm: false,
-    Bid: false,
+    Firm: true,
+    Bid: true,
+    Courier: true,
     Sheets: false,
     Masters: false,
     Admin: false,
@@ -91,45 +129,62 @@ export default function Sidebar() {
   };
 
   return (
-    <aside className={`${sidebarOpen ? 'w-64' : 'w-20'} transition-all duration-300 flex-shrink-0 h-screen sticky top-0 flex flex-col ${
-      darkMode ? 'bg-gray-900 border-gray-700' : 'bg-white border-gray-200'
-    } border-r`}>
+    <div className={`flex-shrink-0 w-0 lg:sticky lg:top-0 lg:h-screen lg:z-40 ${sidebarOpen ? 'lg:w-64' : 'lg:w-20'} transition-[width] duration-300 ease-out`}>
+    <aside
+      onMouseEnter={hoverIn}
+      onMouseLeave={hoverOut}
+      className={`fixed inset-y-0 left-0 z-50 w-64 ${mobileOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full'} lg:translate-x-0 lg:absolute lg:z-40 ${sidebarOpen ? 'lg:w-64' : 'lg:w-20'} lg:shadow-none transition-all duration-300 ease-out flex flex-col border-r overflow-hidden ${
+      darkMode ? 'bg-gray-900 border-gray-800' : 'bg-white border-stone-200'
+    }`}>
+      {mobileOpen && (
+        <button
+          onClick={onMobileClose}
+          aria-label="Close menu"
+          className={`lg:hidden absolute top-3 right-3 z-10 p-1.5 rounded-lg ${darkMode ? 'text-gray-400 hover:bg-gray-800' : 'text-stone-500 hover:bg-stone-100'}`}
+        >
+          <X size={18} />
+        </button>
+      )}
       {/* Logo + App Name */}
       {(() => {
         const logoSrc = state.systemSettings?.companyLogo || branding.logoPath;
         const appName = state.systemSettings?.appName || branding.appName;
         return (
-          <div className={`border-b ${darkMode ? 'border-gray-700' : 'border-gray-200'}`}>
+          <div className={`border-b ${darkMode ? 'border-gray-800' : 'border-stone-200'}`}>
             {logoSrc ? (
-              <>
-                <div className={darkMode ? 'bg-white/90 py-2' : ''}>
-                  <img
-                    src={logoSrc}
-                    alt="Company Logo"
-                    className="w-full object-contain"
-                    style={{ maxHeight: sidebarOpen ? '80px' : '56px', transition: 'max-height 0.3s' }}
-                  />
-                </div>
+              <div className={`px-4 py-4 flex flex-col items-center ${mobileOpen ? 'pr-10' : ''}`}>
+                <img
+                  src={logoSrc}
+                  alt="Company Logo"
+                  className="max-w-full object-contain"
+                  style={{
+                    // resting rail: crop the wide logo down to its green "A+" mark
+                    ...(sidebarOpen ? {} : { width: '30px', height: '30px', objectFit: 'cover', objectPosition: 'left center' }),
+                    maxHeight: sidebarOpen ? '44px' : '30px',
+                    // The logo has dark lettering on a transparent background; in dark mode flip its
+                    // lightness (and rotate the hue back) so the text turns white and the green stays green.
+                    filter: darkMode ? 'invert(1) hue-rotate(180deg)' : undefined,
+                    transition: 'max-height 0.3s, filter 0.3s',
+                  }}
+                />
                 {sidebarOpen && appName && (
-                  <div className={`text-center px-3 py-2 font-bold text-sm ${darkMode ? 'text-white' : 'text-gray-900'}`}>
+                  <div className={`mt-1 text-[11px] font-semibold tracking-[0.14em] uppercase sb-fade ${darkMode ? 'text-gray-400' : 'text-stone-500'}`}>
                     {appName}
                   </div>
                 )}
-              </>
+              </div>
             ) : (
-              <div className="flex flex-col items-center justify-center py-4 px-3">
+              <div className="flex items-center gap-3 py-4 px-4">
                 <div
-                  className={`bg-gradient-to-br from-blue-600 to-indigo-700 rounded-xl flex items-center justify-center text-white font-bold shadow-lg ${sidebarOpen ? 'w-16 h-16 text-xl' : 'w-10 h-10 text-sm'}`}
+                  className={`bg-stone-800 rounded-xl flex items-center justify-center text-white font-bold flex-shrink-0 ${sidebarOpen ? 'w-11 h-11 text-base' : 'w-10 h-10 text-sm'}`}
                   style={{ transition: 'width 0.3s, height 0.3s' }}
                 >
                   {appName.split(' ').filter(Boolean).slice(0, 2).map((w: string) => w[0].toUpperCase()).join('')}
                 </div>
                 {sidebarOpen && (
-                  <div className="mt-2 text-center px-2">
-                    <h1 className={`font-bold text-sm leading-tight ${darkMode ? 'text-white' : 'text-gray-900'}`}>
-                      {appName}
-                    </h1>
-                  </div>
+                  <h1 className={`font-semibold text-sm leading-tight ${darkMode ? 'text-white' : 'text-stone-900'}`}>
+                    {appName}
+                  </h1>
                 )}
               </div>
             )}
@@ -138,10 +193,10 @@ export default function Sidebar() {
       })()}
 
       {/* Menu */}
-      <nav className="flex-1 overflow-y-auto py-4 px-3 space-y-1">
+      <nav className="flex-1 overflow-y-auto py-2 px-3">
         {sections.map(section => {
           let items = menuItems.filter(m => m.section === section);
-          
+
           // Role-based access control
           if (state.currentUser?.roleId !== 'ADMIN') {
             let effectivePerms: string[] = [];
@@ -155,121 +210,73 @@ export default function Sidebar() {
               m.id === 'dashboard' || effectivePerms.includes(`tab:${m.id}`)
             );
           }
-          
+
           if (items.length === 0) return null;
 
-          // For the "Main", "Standalone", "Sheets", "DirectLink", or "System" section, render direct links. For others, render a Dropdown Folder.
-          const isDropdown = !['Main', 'Standalone', 'Sheets', 'DirectLink', 'System'].includes(section);
-          const isExpanded = !sidebarOpen || expandedSections[section] !== false;
-
-          if (!isDropdown) {
-            return (
-              <div key={section} className="mb-4 space-y-0.5">
-                {items.map(item => {
-                  const isActive = currentView === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      onClick={() => navigateTo(item.id)}
-                      className={`relative w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-all duration-200 group ${
-                        isActive
-                          ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md shadow-blue-500/30'
-                          : darkMode
-                            ? 'text-gray-400 hover:text-white hover:bg-gray-800 hover:translate-x-0.5'
-                            : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100 hover:translate-x-0.5'
-                      } ${!sidebarOpen ? 'justify-center' : ''}`}
-                      title={!sidebarOpen ? item.label : undefined}
-                    >
-                      {isActive && sidebarOpen && (
-                        <span className="absolute -left-3 top-1/2 -translate-y-1/2 w-1 h-6 rounded-r-full bg-blue-400" />
-                      )}
-                      <span className={`flex-shrink-0 transition-transform duration-200 ${!isActive ? 'group-hover:scale-110' : ''}`}>{item.icon}</span>
-                      {sidebarOpen && <span className="truncate">{item.label}</span>}
-                      {sidebarOpen && item.id === 'expiry' && state.expiryAlerts.filter(a => !a.isAcknowledged).length > 0 && (
-                        <span className={`ml-auto text-xs px-2 py-0.5 rounded-full ${
-                          isActive ? 'bg-white/20 text-white' : 'bg-orange-500 text-white'
-                        }`}>
-                          {state.expiryAlerts.filter(a => !a.isAcknowledged).length}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            );
+          // Whoever can open Settings gets its tabs as sub-items under a "Settings" group.
+          if (section === 'System') {
+            items = settingsSubItems.map(si => ({ ...si, section: 'System' }));
           }
 
-          // Render Dropdown Folder (Firm, Bid, Sheets, Masters, Admin, System)
-          let sectionIcon = <FolderOpen size={20} />;
-          if (section === 'Firm') sectionIcon = <Building2 size={20} />;
-          else if (section === 'Bid') sectionIcon = <Layers size={20} />;
-          else if (section === 'Sheets') sectionIcon = <Table2 size={20} />;
-          else if (section === 'Admin') sectionIcon = <Shield size={20} />;
-          else if (section === 'System') sectionIcon = <Settings size={20} />;
-          
-          return (
-            <div key={section} className="mb-2">
-              <button 
-                onClick={() => toggleSection(section)}
-                className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-all duration-200 group ${
-                  darkMode
-                    ? 'text-gray-300 hover:text-white hover:bg-gray-800'
-                    : 'text-gray-700 hover:text-gray-900 hover:bg-gray-100'
+          // Folding groups get a clickable caption; the rest get a plain caption, or flow on
+          // under the previous group when they have none.
+          const isFolding = FOLDING_SECTIONS.includes(section);
+          const caption = SECTION_CAPTIONS[section];
+          const enterStyle = { animationDelay: `${sections.indexOf(section) * 45}ms` };
+          const isExpanded = !sidebarOpen || expandedSections[section] !== false;
+
+          const renderItem = (item: { id: string; label: string; icon: React.ReactNode }) => {
+            const isActive = currentView === item.id;
+            const badge =
+              item.id === 'expiry' ? { n: expiryCount, cls: 'bg-orange-100 text-orange-700' }
+              : item.id === 'notifications' ? { n: unreadCount, cls: 'bg-red-100 text-red-600' }
+              : item.id === 'approvals' ? { n: pendingApprovals, cls: 'bg-amber-100 text-amber-700' }
+              : null;
+            return (
+              <button
+                key={item.id}
+                onClick={() => navigateTo(item.id)}
+                className={`nav-item ${isActive ? 'nav-active' : ''} w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors duration-150 group ${
+                  isActive
+                    ? (darkMode ? 'bg-gray-800 text-white' : 'bg-stone-100 text-stone-900')
+                    : darkMode
+                      ? 'text-gray-400 hover:bg-gray-800/60 hover:text-white'
+                      : 'text-stone-600 hover:bg-stone-50 hover:text-stone-900'
                 } ${!sidebarOpen ? 'justify-center' : ''}`}
-                title={!sidebarOpen ? section : undefined}
+                title={!sidebarOpen ? item.label : undefined}
               >
-                <span className="flex-shrink-0">{sectionIcon}</span>
-                {sidebarOpen && <span className="truncate flex-1 text-left">{section}</span>}
-                {sidebarOpen && (
-                  <div className={`transition-transform duration-200 ${!isExpanded ? '-rotate-90' : ''}`}>
-                    <ChevronDown size={16} />
-                  </div>
+                <span className={`flex-shrink-0 transition-colors ${
+                  isActive ? '' : darkMode ? 'text-gray-500' : 'text-stone-400 group-hover:text-stone-600'
+                }`}>{item.icon}</span>
+                {sidebarOpen && <span className="truncate sb-fade">{item.label}</span>}
+                {sidebarOpen && badge && badge.n > 0 && (
+                  <span className={`ml-auto text-xs px-2 py-0.5 rounded-full ${badge.cls}`}>{badge.n}</span>
                 )}
               </button>
-              
-              <div className={`transition-all duration-300 overflow-hidden ${isExpanded ? 'max-h-[1000px] opacity-100 mt-1' : 'max-h-0 opacity-0'}`}>
-                <div className={`${sidebarOpen ? 'pl-9 space-y-0.5' : 'space-y-0.5'}`}>
-                  {items.map(item => {
-                    // Notifications and Google Drive are tabs inside the Settings page, so the
-                    // "Settings" sidebar entry stays highlighted while either of those is open too.
-                    const isActive = currentView === item.id ||
-                      (item.id === 'settings' && (currentView === 'notifications' || currentView === 'google-drive'));
-                    return (
-                      <button
-                        key={item.id}
-                        onClick={() => navigateTo(item.id)}
-                        className={`relative w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-all duration-200 group ${
-                          isActive
-                            ? 'bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400'
-                            : darkMode
-                              ? 'text-gray-400 hover:text-white hover:bg-gray-800/50'
-                              : 'text-gray-500 hover:text-gray-900 hover:bg-gray-50'
-                        } ${!sidebarOpen ? 'justify-center' : ''}`}
-                        title={!sidebarOpen ? item.label : undefined}
-                      >
-                        {isActive && sidebarOpen && (
-                          <span className="absolute -left-9 top-1/2 -translate-y-1/2 w-1 h-6 rounded-r-full bg-blue-500" />
-                        )}
-                        {!sidebarOpen && <span className={`flex-shrink-0 transition-transform duration-200 ${!isActive ? 'group-hover:scale-110' : ''}`}>{item.icon}</span>}
-                        {sidebarOpen && <span className="truncate">{item.label}</span>}
-                        {sidebarOpen && item.id === 'settings' && unreadCount > 0 && (
-                          <span className={`ml-auto text-xs px-2 py-0.5 rounded-full ${
-                            isActive ? 'bg-blue-100 text-blue-700' : 'bg-red-100 text-red-600'
-                          }`}>
-                            {unreadCount}
-                          </span>
-                        )}
-                        {sidebarOpen && item.id === 'approvals' && state.documents.filter(d => !d.isDeleted && d.approvalStatus === 'PENDING' && d.bidDocumentId).length > 0 && (
-                          <span className={`ml-auto text-xs px-2 py-0.5 rounded-full ${
-                            isActive ? 'bg-blue-100 text-blue-700' : 'bg-amber-100 text-amber-700'
-                          }`}>
-                            {state.documents.filter(d => !d.isDeleted && d.approvalStatus === 'PENDING' && d.bidDocumentId).length}
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
+            );
+          };
+
+          const captionClass = `text-[11px] font-semibold tracking-wider uppercase ${darkMode ? 'text-gray-500' : 'text-stone-400'}`;
+
+          return (
+            <div key={section} className="animate-slide-in-left" style={enterStyle}>
+              {isFolding && sidebarOpen && (
+                <button
+                  onClick={() => toggleSection(section)}
+                  className={`w-full flex items-center justify-between px-3 pt-4 pb-1.5 ${captionClass} ${darkMode ? 'hover:text-gray-300' : 'hover:text-stone-600'} transition-colors`}
+                >
+                  <span className="sb-fade">{caption}</span>
+                  <ChevronDown size={14} className={`transition-transform duration-200 ${!isExpanded ? '-rotate-90' : ''}`} />
+                </button>
+              )}
+              {!isFolding && sidebarOpen && caption && (
+                <div className={`px-3 pt-4 pb-1.5 sb-fade ${captionClass}`}>{caption}</div>
+              )}
+              {!sidebarOpen && section !== 'Main' && (
+                <div className={`my-2 border-t ${darkMode ? 'border-gray-800' : 'border-stone-100'}`} />
+              )}
+              <div className={`transition-all duration-300 overflow-hidden ${isExpanded ? 'max-h-[1000px] opacity-100' : 'max-h-0 opacity-0'}`}>
+                <div className="space-y-0.5">{items.map(renderItem)}</div>
               </div>
             </div>
           );
@@ -277,18 +284,20 @@ export default function Sidebar() {
       </nav>
 
       {/* Collapse Toggle */}
-      <div className={`p-3 border-t ${darkMode ? 'border-gray-700' : 'border-gray-200'}`}>
+      <div className={`hidden lg:block p-3 border-t ${darkMode ? 'border-gray-800' : 'border-stone-200'}`}>
         <button
           onClick={() => dispatch({ type: 'TOGGLE_SIDEBAR' })}
+          title={pinned ? 'Unpin sidebar (auto-hide)' : 'Pin sidebar open'}
           className={`w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-sm ${
             darkMode ? 'text-gray-400 hover:text-white hover:bg-gray-800' : 'text-gray-500 hover:text-gray-700 hover:bg-gray-100'
           }`}
         >
-          {sidebarOpen ? <ChevronLeft size={18} /> : <ChevronRight size={18} />}
-          {sidebarOpen && <span>Collapse</span>}
+          {pinned ? <PinOff size={18} /> : <Pin size={18} />}
+          {sidebarOpen && <span className="sb-fade">{pinned ? 'Unpin sidebar' : 'Pin sidebar'}</span>}
         </button>
       </div>
     </aside>
+    </div>
   );
 }
 
