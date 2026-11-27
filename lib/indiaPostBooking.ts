@@ -219,25 +219,48 @@ export async function createShipment({ actor, input }: { actor: string; input: R
   // Barcodes are handed out one at a time (a MySQL lock), picking the lowest unused serial of our allotted series.
   return withNamedLock('india_post_barcode', 15, async exec => {
     const used = await exec('SELECT serial FROM india_post_shipments WHERE prefix = ? AND serial BETWEEN ? AND ?', [cfg.prefix, cfg.serialStart, cfg.serialEnd])
-    const taken = new Set(used.map((r: any) => r.serial))
-    let serial = cfg.serialStart
-    while (taken.has(serial) && serial <= cfg.serialEnd) serial++
-    if (serial > cfg.serialEnd) throw new ApiFailure('The allotted India Post barcode series is used up. Ask India Post for a new series.', 400)
+    const taken = new Set<number>(used.map((r: any) => r.serial))
+    const nextFree = (from: number) => { let s = from; while (taken.has(s) && s <= cfg.serialEnd) s++; return s }
 
-    const barcode = buildBarcode(cfg.prefix, serial)
-    const article = buildArticle(input, cfg, barcode)
-    const problems = validateArticle(article)
-    if (problems.length) throw new ApiFailure(problems.join('. '), 400, problems)
+    // India Post answers "Duplicate article: Already booked today or yesterday" when a barcode was already booked
+    // (the UAT barcode series is shared by every tester). Such a barcode is skipped and the next one is tried;
+    // nothing is saved for a skipped barcode, and the number of tries is capped.
+    const MAX_TRIES = 10
+    let serial = nextFree(cfg.serialStart)
+    let ok: any = null
+    let json: any = null
+    let barcode = ''
+    let article: Record<string, any> = {}
+    let skipped = 0
+    for (;;) {
+      if (serial > cfg.serialEnd) {
+        throw new ApiFailure(skipped
+          ? `Every barcode tried (${skipped}) was already booked at India Post and the rest of the series is used up. Use a different part of the series in Courier Settings.`
+          : 'The allotted India Post barcode series is used up. Ask India Post for a new series.', 400)
+      }
+      barcode = buildBarcode(cfg.prefix, serial)
+      article = buildArticle(input, cfg, barcode)
+      const problems = validateArticle(article)
+      if (problems.length) throw new ApiFailure(problems.join('. '), 400, problems)
 
-    const { res, json } = await indiaPostPostJson(`${rootUrl()}/process-articles/${cfg.customerId}`, { articles: [article] })
-    if (!res.ok || !json?.success) {
-      const detail = explainBody(json)
-      throw new ApiFailure(`India Post booking failed (${res.status})${detail ? `: ${detail}` : ''}`, 502)
+      const out = await indiaPostPostJson(`${rootUrl()}/process-articles/${cfg.customerId}`, { articles: [article] })
+      json = out.json
+      const isDuplicate = (text: string) => /duplicate|already booked/i.test(text)
+      if (!out.res.ok || !json?.success) {
+        const detail = explainBody(json)
+        if (isDuplicate(detail) && skipped < MAX_TRIES - 1) { skipped++; taken.add(serial); serial = nextFree(serial + 1); continue }
+        throw new ApiFailure(`India Post booking failed (${out.res.status})${detail ? `: ${detail}` : ''}${isDuplicate(detail) ? ' (tried ' + (skipped + 1) + ' barcodes; try a different part of the series, or change the shipment details)' : ''}`, 502)
+      }
+      const errored = (json.error_articles || []).find((e: any) => e.barcode_no === barcode)
+      if (errored) {
+        const why = (errored.errors || []).join('; ')
+        if (isDuplicate(why) && skipped < MAX_TRIES - 1) { skipped++; taken.add(serial); serial = nextFree(serial + 1); continue }
+        throw new ApiFailure(`India Post rejected the shipment: ${why}${isDuplicate(why) ? ' (tried ' + (skipped + 1) + ' barcodes; try a different part of the series, or change the shipment details)' : ''}`, 422, errored.errors)
+      }
+      ok = (json.valid_articles || []).find((v: any) => v.barcode_no === barcode)
+      if (!ok) throw new ApiFailure('India Post did not confirm the shipment. Nothing was saved.', 502)
+      break
     }
-    const errored = (json.error_articles || []).find((e: any) => e.barcode_no === barcode)
-    if (errored) throw new ApiFailure(`India Post rejected the shipment: ${(errored.errors || []).join('; ')}`, 422, errored.errors)
-    const ok = (json.valid_articles || []).find((v: any) => v.barcode_no === barcode)
-    if (!ok) throw new ApiFailure('India Post did not confirm the shipment. Nothing was saved.', 502)
 
     await exec(
       `INSERT INTO india_post_shipments
