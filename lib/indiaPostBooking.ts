@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { query, withNamedLock } from '@/lib/db'
 import { buildBarcode } from '@/lib/indiaPostBarcode'
-import { rootUrl, v1Url, indiaPostPostJson, indiaPostPostRaw, isIndiaPostConfigured, loadIndiaPostSettings, plainText } from '@/lib/indiaPost'
+import { rootUrl, v1Url, indiaPostPostJson, indiaPostPostRaw, isIndiaPostConfigured, loadIndiaPostSettings, explainBody, searchOffices } from '@/lib/indiaPost'
 
 // Creates India Post shipments (Speed Post / Business Parcel) through the Bulk Booking API, keeps the barcode numbers
 // we hand out, and generates the address label. Sender details, customer / contract id and the barcode series India Post
@@ -231,7 +231,7 @@ export async function createShipment({ actor, input }: { actor: string; input: R
 
     const { res, json } = await indiaPostPostJson(`${rootUrl()}/process-articles/${cfg.customerId}`, { articles: [article] })
     if (!res.ok || !json?.success) {
-      const detail = plainText(json?.errors) || plainText(json?.message)
+      const detail = explainBody(json)
       throw new ApiFailure(`India Post booking failed (${res.status})${detail ? `: ${detail}` : ''}`, 502)
     }
     const errored = (json.error_articles || []).find((e: any) => e.barcode_no === barcode)
@@ -262,6 +262,15 @@ export async function fetchLabelPdf(shipment: any): Promise<Buffer> {
   const cfg = await getBookingConfig()
   const a = JSON.parse(shipment.article || '{}')
   const isBP = a.article_type === 'BUSINESS_PARCEL'
+  // The label API (revised UAT document) also wants the booking office (name + pincode) and the payment mode.
+  // The office is the drop-off office the shipment was booked at; its name comes from India Post's pincode data.
+  let officeName = ''
+  let officePin = String(a.drop_off_pincode || a.sender_pincode || '')
+  try {
+    const offices = await searchOffices(officePin)
+    const o = offices.find((x: any) => String(x.office_id) === String(a.pickup_dropoff_office_id))
+    if (o) { officeName = String(o.office_name || ''); officePin = String(o.pincode || officePin) }
+  } catch { /* keep the fallbacks below */ }
   const body = [{
     customer_id: Number(cfg.customerId), destination_pin: a.receiver_pincode,
     booking_datetime: istStamp(new Date(shipment.createdAt)),
@@ -276,14 +285,15 @@ export async function fetchLabelPdf(shipment: any): Promise<Buffer> {
     sender_name: a.sender_name, sender_mobile: a.sender_mobile_no,
     sender_addressl1: a.sender_add_line_1, sender_addressl2: a.sender_add_line_2, sender_addressl3: a.sender_add_line_3,
     sender_city: a.sender_city, sender_pin: a.sender_pincode, sender_state: a.sender_state,
-    transmission_mode: 'S', size: 'A6', identifier: 'Domestic', priority: false, registered_flag: false,
+    transmission_mode: 'S', payment_mode: 'CO', booking_office_name: officeName || 'Booking office', booking_office_pin: officePin,
+    size: 'A6', identifier: 'Domestic', priority: false, registered_flag: false,
     bkg_ref_id: shipment.bookingRef || '',
   }]
   const { res, buffer, contentType } = await indiaPostPostRaw(`${v1Url()}/label/create/domestic`, body)
   const isPdf = /pdf/i.test(contentType) || buffer.subarray(0, 4).toString() === '%PDF'
   if (!res.ok || !isPdf) {
     let detail = ''
-    try { const j = JSON.parse(buffer.toString('utf8')); detail = plainText(j.message) || plainText(j.errors) } catch { /* not JSON */ }
+    try { const j = JSON.parse(buffer.toString('utf8')); detail = explainBody(j) } catch { /* not JSON */ }
     throw new ApiFailure(`India Post label failed (${res.status})${detail ? `: ${detail}` : ''}`, 502)
   }
   return buffer

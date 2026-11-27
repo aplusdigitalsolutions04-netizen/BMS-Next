@@ -53,6 +53,14 @@ export function plainText(v: any): string {
   return String(v)
 }
 
+/** India Post's error answer as one line: its message plus the field-level details (errors / detail / data), if any. */
+export function explainBody(j: any): string {
+  if (!j) return ''
+  const main = plainText(j.message)
+  const extra = plainText(j.errors ?? j.detail ?? j.details ?? j.error ?? j.data)
+  return [main, extra && extra !== main ? extra : ''].filter(Boolean).join(' - ')
+}
+
 // Node's fetch reports network problems only as "fetch failed"; the real reason (ECONNRESET, ENOTFOUND, timeout...) is in err.cause.
 export function explainError(err: any): string {
   const cause = err?.cause
@@ -82,7 +90,7 @@ async function getToken(force = false): Promise<string> {
   try { json = JSON.parse(rawText) } catch { /* not JSON */ }
   if (!res.ok || !json?.success || !json?.data?.access_token) {
     // Say WHERE we logged in and WHAT came back, so a wrong URL / wrong account shows up straight away.
-    const said = plainText(json?.message) || plainText(json?.error) || plainText(json?.errors) || rawText.replace(/\s+/g, ' ').slice(0, 300)
+    const said = explainBody(json) || rawText.replace(/\s+/g, ' ').slice(0, 300)
     throw new Error(`India Post login failed (${res.status}) at ${loginUrl}${said ? `: ${said}` : ' (the server sent no message)'}`)
   }
   tokens.set(who, { token: json.data.access_token, expiresAt: Date.now() + (Number(json.data.expires_in) || 900) * 1000 })
@@ -107,7 +115,7 @@ async function authedFetch(url: string, init: RequestInit): Promise<Response> {
 }
 
 function failure(res: Response, json: any, what: string): Error {
-  const detail = plainText(json?.message) || plainText(json?.errors)
+  const detail = explainBody(json)
   return new Error(`India Post ${what} failed (${res.status})${detail ? `: ${detail}` : ''}`)
 }
 
@@ -205,7 +213,7 @@ export async function trackArticles(trackingIds: string[]): Promise<Map<string, 
     if (res.status === 401) { token = await getToken(true); res = await postBulk(batch, token) }
     const json: any = await res.json().catch(() => null)
     if (!res.ok || json?.success === false) {
-      throw new Error(`India Post tracking failed (${res.status})${plainText(json?.message) ? `: ${plainText(json?.message)}` : ''}`)
+      throw new Error(`India Post tracking failed (${res.status})${explainBody(json) ? `: ${explainBody(json)}` : ''}`)
     }
     for (const entry of Array.isArray(json?.data) ? json.data : []) {
       const summary = summariseArticle(entry)
