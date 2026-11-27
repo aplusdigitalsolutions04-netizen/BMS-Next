@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { query, withNamedLock } from '@/lib/db'
 import { buildBarcode } from '@/lib/indiaPostBarcode'
-import { rootUrl, v1Url, indiaPostPostJson, indiaPostPostRaw, isIndiaPostConfigured, loadIndiaPostSettings } from '@/lib/indiaPost'
+import { rootUrl, v1Url, indiaPostPostJson, indiaPostPostRaw, isIndiaPostConfigured, loadIndiaPostSettings, plainText } from '@/lib/indiaPost'
 
 // Creates India Post shipments (Speed Post / Business Parcel) through the Bulk Booking API, keeps the barcode numbers
 // we hand out, and generates the address label. Sender details, customer / contract id and the barcode series India Post
@@ -231,7 +231,7 @@ export async function createShipment({ actor, input }: { actor: string; input: R
 
     const { res, json } = await indiaPostPostJson(`${rootUrl()}/process-articles/${cfg.customerId}`, { articles: [article] })
     if (!res.ok || !json?.success) {
-      const detail = Array.isArray(json?.errors) ? json.errors.map((e: any) => e.msg || e).join('; ') : json?.message || ''
+      const detail = plainText(json?.errors) || plainText(json?.message)
       throw new ApiFailure(`India Post booking failed (${res.status})${detail ? `: ${detail}` : ''}`, 502)
     }
     const errored = (json.error_articles || []).find((e: any) => e.barcode_no === barcode)
@@ -283,7 +283,7 @@ export async function fetchLabelPdf(shipment: any): Promise<Buffer> {
   const isPdf = /pdf/i.test(contentType) || buffer.subarray(0, 4).toString() === '%PDF'
   if (!res.ok || !isPdf) {
     let detail = ''
-    try { const j = JSON.parse(buffer.toString('utf8')); detail = j.message || (Array.isArray(j.errors) ? j.errors.map((e: any) => e.msg || e).join('; ') : '') } catch { /* not JSON */ }
+    try { const j = JSON.parse(buffer.toString('utf8')); detail = plainText(j.message) || plainText(j.errors) } catch { /* not JSON */ }
     throw new ApiFailure(`India Post label failed (${res.status})${detail ? `: ${detail}` : ''}`, 502)
   }
   return buffer

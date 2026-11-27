@@ -39,6 +39,20 @@ export async function indiaPostReady(): Promise<boolean> {
 export const rootUrl = () => BASE_URL().replace(/\/v1$/i, '')
 export const v1Url = () => BASE_URL()
 
+// India Post sometimes answers with { message: { ... } } or a list of errors instead of plain text.
+// Turn any of that into readable text (otherwise it shows up as "[object Object]").
+export function plainText(v: any): string {
+  if (v === null || v === undefined || v === '') return ''
+  if (typeof v === 'string') return v
+  if (Array.isArray(v)) return v.map(plainText).filter(Boolean).join('; ')
+  if (typeof v === 'object') {
+    const inner = v.msg ?? v.message ?? v.error ?? v.detail
+    if (inner !== undefined && inner !== null && inner !== v) { const t = plainText(inner); if (t) return t }
+    try { return JSON.stringify(v) } catch { return String(v) }
+  }
+  return String(v)
+}
+
 // Node's fetch reports network problems only as "fetch failed"; the real reason (ECONNRESET, ENOTFOUND, timeout...) is in err.cause.
 export function explainError(err: any): string {
   const cause = err?.cause
@@ -68,7 +82,7 @@ async function getToken(force = false): Promise<string> {
   try { json = JSON.parse(rawText) } catch { /* not JSON */ }
   if (!res.ok || !json?.success || !json?.data?.access_token) {
     // Say WHERE we logged in and WHAT came back, so a wrong URL / wrong account shows up straight away.
-    const said = json?.message || json?.error || (Array.isArray(json?.errors) ? json.errors.map((e: any) => e.msg || e).join('; ') : '') || rawText.replace(/\s+/g, ' ').slice(0, 200)
+    const said = plainText(json?.message) || plainText(json?.error) || plainText(json?.errors) || rawText.replace(/\s+/g, ' ').slice(0, 300)
     throw new Error(`India Post login failed (${res.status}) at ${loginUrl}${said ? `: ${said}` : ' (the server sent no message)'}`)
   }
   tokens.set(who, { token: json.data.access_token, expiresAt: Date.now() + (Number(json.data.expires_in) || 900) * 1000 })
@@ -93,7 +107,7 @@ async function authedFetch(url: string, init: RequestInit): Promise<Response> {
 }
 
 function failure(res: Response, json: any, what: string): Error {
-  const detail = json?.message || (Array.isArray(json?.errors) ? json.errors.map((e: any) => e.msg || e).join('; ') : '') || ''
+  const detail = plainText(json?.message) || plainText(json?.errors)
   return new Error(`India Post ${what} failed (${res.status})${detail ? `: ${detail}` : ''}`)
 }
 
@@ -191,7 +205,7 @@ export async function trackArticles(trackingIds: string[]): Promise<Map<string, 
     if (res.status === 401) { token = await getToken(true); res = await postBulk(batch, token) }
     const json: any = await res.json().catch(() => null)
     if (!res.ok || json?.success === false) {
-      throw new Error(`India Post tracking failed (${res.status})${json?.message ? `: ${json.message}` : ''}`)
+      throw new Error(`India Post tracking failed (${res.status})${plainText(json?.message) ? `: ${plainText(json?.message)}` : ''}`)
     }
     for (const entry of Array.isArray(json?.data) ? json.data : []) {
       const summary = summariseArticle(entry)
