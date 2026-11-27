@@ -15,7 +15,7 @@ interface Config {
   missing: string[]
   sender: { name?: string; city?: string; pincode?: string }
   dropoffOfficeId?: string
-  barcodesLeft: number | null
+  services: Record<'SP' | 'BP', { ready: boolean; missing: string[]; barcodesLeft: number | null }>
 }
 interface BidOption { id: string; title: string; gemOrderId: string | null }
 interface Tariff { final_amount?: number; base_tariff?: number; total_tax?: number; vas_charges?: number; chargeable_weight?: number; delivery_type?: string }
@@ -178,15 +178,15 @@ export default function CreateShipmentModal({ isOpen, onClose, onCreated }: { is
       ) : (
         <div className="space-y-4">
           <p className={`text-xs ${muted}`}>
-            From: {cfg.sender.name}, {cfg.sender.city} {cfg.sender.pincode}{cfg.barcodesLeft != null ? ` · ${cfg.barcodesLeft} barcodes left` : ''}
+            From: {cfg.sender.name}, {cfg.sender.city} {cfg.sender.pincode}{cfg.services[f.product]?.barcodesLeft != null ? ` · ${cfg.services[f.product].barcodesLeft} barcodes left` : ''}
           </p>
 
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             <div>
               <label className={labelCls}>Service</label>
               <select className={inputCls} value={f.product} onChange={set('product')}>
-                <option value="SP">Speed Post</option>
-                <option value="BP">Business Parcel</option>
+                <option value="SP">Speed Post (SPP){cfg.services.SP.ready ? '' : ' - not set up'}</option>
+                <option value="BP">Business Parcel (IPP){cfg.services.BP.ready ? '' : ' - not set up'}</option>
               </select>
             </div>
             <div><label className={labelCls}>Weight (grams) *</label><input className={inputCls} inputMode="numeric" value={f.weight} onChange={set('weight')} placeholder="e.g. 750" /></div>
@@ -231,6 +231,11 @@ export default function CreateShipmentModal({ isOpen, onClose, onCreated }: { is
             <label className={`flex items-center gap-2 text-sm ${muted}`}><input type="checkbox" checked={f.ack} onChange={set('ack')} /> Acknowledgement (ACK)</label>
           </div>
 
+          {!cfg.services[f.product]?.ready && (
+            <p className={`text-sm rounded-xl border p-3 ${darkMode ? 'bg-amber-500/10 border-amber-500/30 text-amber-200' : 'bg-amber-50 border-amber-200 text-amber-800'}`}>
+              {f.product === 'BP' ? 'Business Parcel (IPP)' : 'Speed Post (SPP)'} is not set up yet. Missing in Courier Settings: {cfg.services[f.product]?.missing.join(', ')}.
+            </p>
+          )}
           {tariff && (
             <div className={`text-sm rounded-xl border p-3 ${darkMode ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200' : 'bg-emerald-50 border-emerald-200 text-emerald-800'}`}>
               <b>₹{tariff.final_amount}</b> total (base ₹{tariff.base_tariff}, tax ₹{tariff.total_tax}
@@ -248,7 +253,7 @@ export default function CreateShipmentModal({ isOpen, onClose, onCreated }: { is
               className={`px-4 py-2.5 rounded-xl text-sm font-medium border flex items-center gap-2 disabled:opacity-50 ${darkMode ? 'border-gray-700 text-gray-200 hover:bg-gray-800' : 'border-stone-200 text-stone-700 hover:bg-stone-50'}`}>
               {tariffBusy ? <Loader2 size={15} className="animate-spin" /> : <Calculator size={15} />} Check tariff
             </button>
-            <button onClick={askToBook} disabled={busy || tariffBusy}
+            <button onClick={askToBook} disabled={busy || tariffBusy || !cfg.services[f.product]?.ready}
               className="px-4 py-2.5 rounded-xl text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 flex items-center gap-2 disabled:opacity-60">
               {busy || tariffBusy ? <Loader2 size={15} className="animate-spin" /> : <Package size={15} />} Create shipment
             </button>

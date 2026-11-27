@@ -11,7 +11,8 @@ import { errMsg } from './courierUi'
 
 type FormValue = { value?: string; fromEnv?: boolean; isSet?: boolean }
 const GROUP_ICON: Record<string, React.ReactNode> = {
-  Account: <KeyRound size={16} />, Booking: <PackageCheck size={16} />, 'Sender (pickup / return address)': <MapPin size={16} />,
+  Account: <KeyRound size={16} />, Booking: <PackageCheck size={16} />, 'Speed Post contract (SPP)': <PackageCheck size={16} />,
+  'Business Parcel contract (IPP)': <PackageCheck size={16} />, 'Sender (pickup / return address)': <MapPin size={16} />,
 }
 
 // India Post login, booking ids and sender address. The password is saved encrypted and never shown again;

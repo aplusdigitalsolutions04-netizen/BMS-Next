@@ -104,8 +104,14 @@ export async function saveCourierValues(values: Record<string, unknown>, actor: 
       raw[f.key] = clean(f, values[f.key])
     }
   }
+  for (const [k, label] of [['barcodeStart', 'Speed Post'], ['barcodeEnd', 'Speed Post'], ['bpBarcodeStart', 'Business Parcel'], ['bpBarcodeEnd', 'Business Parcel']]) {
+    if (raw[k] && !/^\d{1,8}$/.test(raw[k])) throw new Error(`${label} barcode series must be a serial of up to 8 digits (without the check digit)`)
+  }
   if (raw.barcodeStart && raw.barcodeEnd && Number(raw.barcodeStart) > Number(raw.barcodeEnd)) {
-    throw new Error("Barcode series 'from' must not be greater than 'to'")
+    throw new Error("Speed Post barcode series 'from' must not be greater than 'to'")
+  }
+  if (raw.bpBarcodeStart && raw.bpBarcodeEnd && Number(raw.bpBarcodeStart) > Number(raw.bpBarcodeEnd)) {
+    throw new Error("Business Parcel barcode series 'from' must not be greater than 'to'")
   }
   await ensureTable()
   await query(

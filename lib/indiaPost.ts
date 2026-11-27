@@ -56,15 +56,20 @@ async function getToken(force = false): Promise<string> {
   if (!force && cached && cached.expiresAt > Date.now() + 30 * 1000) return cached.token
   if (!isIndiaPostConfigured()) throw new Error('India Post is not configured (fill in the username and password in Courier Settings).')
 
-  const res = await fetch(`${BASE_URL()}/access/login`, {
+  const loginUrl = `${BASE_URL()}/access/login`
+  const res = await fetch(loginUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ username: S.username, password: S.password }),
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   })
-  const json: any = await res.json().catch(() => null)
+  const rawText = await res.text().catch(() => '')
+  let json: any = null
+  try { json = JSON.parse(rawText) } catch { /* not JSON */ }
   if (!res.ok || !json?.success || !json?.data?.access_token) {
-    throw new Error(`India Post login failed (${res.status})${json?.message ? `: ${json.message}` : ''}`)
+    // Say WHERE we logged in and WHAT came back, so a wrong URL / wrong account shows up straight away.
+    const said = json?.message || json?.error || (Array.isArray(json?.errors) ? json.errors.map((e: any) => e.msg || e).join('; ') : '') || rawText.replace(/\s+/g, ' ').slice(0, 200)
+    throw new Error(`India Post login failed (${res.status}) at ${loginUrl}${said ? `: ${said}` : ' (the server sent no message)'}`)
   }
   tokens.set(who, { token: json.data.access_token, expiresAt: Date.now() + (Number(json.data.expires_in) || 900) * 1000 })
   return json.data.access_token

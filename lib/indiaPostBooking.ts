@@ -18,14 +18,19 @@ export class ApiFailure extends Error {
   }
 }
 
-export async function getBookingConfig() {
+// India Post issues a separate contract id and barcode series per product: Speed Post (SPP) and Business Parcel (IPP).
+export type Service = 'SP' | 'BP'
+export const serviceOf = (product: unknown): Service => (product === 'BP' ? 'BP' : 'SP')
+
+export async function getBookingConfig(service: Service = 'SP') {
   const v = await loadIndiaPostSettings()
+  const bp = service === 'BP'
   return {
     customerId: v.customerId,
-    contractId: v.contractId,
-    prefix: String(v.barcodePrefix || '').toUpperCase(),
-    serialStart: Number(v.barcodeStart) || 0,
-    serialEnd: Number(v.barcodeEnd) || 0,
+    contractId: bp ? v.bpContractId : v.contractId,
+    prefix: String((bp ? v.bpBarcodePrefix : v.barcodePrefix) || '').toUpperCase(),
+    serialStart: Number(bp ? v.bpBarcodeStart : v.barcodeStart) || 0,
+    serialEnd: Number(bp ? v.bpBarcodeEnd : v.barcodeEnd) || 0,
     dropoffOfficeId: v.dropoffOfficeId,
     sender: {
       name: v.senderName, company: v.senderCompany, address: v.senderAddress, city: v.senderCity, state: v.senderState,
@@ -35,13 +40,14 @@ export async function getBookingConfig() {
 }
 type BookingConfig = Awaited<ReturnType<typeof getBookingConfig>>
 
-export async function bookingMissingConfig(): Promise<string[]> {
-  const c = await getBookingConfig()
+export async function bookingMissingConfig(service: Service = 'SP'): Promise<string[]> {
+  const c = await getBookingConfig(service)
+  const tag = service === 'BP' ? ' (Business Parcel / IPP)' : ' (Speed Post / SPP)'
   const missing: string[] = []
   if (!isIndiaPostConfigured()) missing.push('Username / Password')
   for (const [k, v] of Object.entries({
-    'Bulk customer ID': c.customerId, 'Contract ID': c.contractId, 'Barcode prefix': c.prefix,
-    'Barcode series from': c.serialStart, 'Barcode series to': c.serialEnd,
+    'Bulk customer ID': c.customerId, ['Contract ID' + tag]: c.contractId, ['Barcode prefix' + tag]: c.prefix,
+    ['Barcode series from' + tag]: c.serialStart, ['Barcode series to' + tag]: c.serialEnd,
     'Sender name': c.sender.name, 'Sender address': c.sender.address, 'Sender city': c.sender.city,
     'Sender pincode': c.sender.pincode, 'Sender mobile': c.sender.mobile,
   })) if (!v) missing.push(k)
@@ -113,8 +119,8 @@ export async function listShipments(opts: { search?: string; status?: string; li
       ORDER BY createdAt DESC LIMIT ${limit}`, params)
 }
 
-export async function barcodesLeft(): Promise<number | null> {
-  const c = await getBookingConfig()
+export async function barcodesLeft(service: Service = 'SP'): Promise<number | null> {
+  const c = await getBookingConfig(service)
   if (!c.prefix || !c.serialEnd) return null
   await ensureShipmentsTable()
   const rows = await query<{ used: number }>('SELECT COUNT(*) AS used FROM india_post_shipments WHERE prefix = ? AND serial BETWEEN ? AND ?', [c.prefix, c.serialStart, c.serialEnd])
@@ -204,10 +210,11 @@ export function validateArticle(a: Record<string, any>): string[] {
 }
 
 export async function createShipment({ actor, input }: { actor: string; input: Record<string, any> }) {
-  const missing = await bookingMissingConfig()
+  const service = serviceOf(input.product)
+  const missing = await bookingMissingConfig(service)
   if (missing.length) throw new ApiFailure(`India Post booking is not set up. Fill in Courier Settings: ${missing.join(', ')}`, 400)
   await ensureShipmentsTable()
-  const cfg = await getBookingConfig()
+  const cfg = await getBookingConfig(service)
 
   // Barcodes are handed out one at a time (a MySQL lock), picking the lowest unused serial of our allotted series.
   return withNamedLock('india_post_barcode', 15, async exec => {
