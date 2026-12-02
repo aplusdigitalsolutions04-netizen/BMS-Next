@@ -150,7 +150,7 @@ export function buildArticle(input: Record<string, any>, cfg: BookingConfig, bar
   const weight = Math.round(Number(input.weight))
   const isBP = input.product === 'BP'
   const isDoc = !isBP && weight < 500
-  const articleType = isBP ? 'BUSINESS_PARCEL' : isDoc ? 'SP_INLAND_DOC' : 'SP_INLAND_PARCEL'
+  const articleType = (isBP && input.articleTypeOverride) || (isBP ? 'BUSINESS_PARCEL' : isDoc ? 'SP_INLAND_DOC' : 'SP_INLAND_PARCEL')
   const [s1, s2, s3] = splitAddress(input.senderAddress ?? cfg.sender.address)
   const [r1, r2, r3] = splitAddress(input.receiverAddress)
   const dim = (v: unknown) => (isDoc ? '' : String(Number(v) || '')) // documents are booked by weight only
@@ -232,6 +232,7 @@ export async function createShipment({ actor, input }: { actor: string; input: R
     let barcode = ''
     let article: Record<string, any> = {}
     let skipped = 0
+    let triedBpAlias = false
     for (;;) {
       if (serial > cfg.serialEnd) {
         throw new ApiFailure(skipped
@@ -246,14 +247,20 @@ export async function createShipment({ actor, input }: { actor: string; input: R
       const out = await indiaPostPostJson(`${rootUrl()}/process-articles/${cfg.customerId}`, { articles: [article] })
       json = out.json
       const isDuplicate = (text: string) => /duplicate|already booked/i.test(text)
+      // The document lists both "BP" and "BUSINESS_PARCEL" for the Business Parcel article type. If India Post says the
+      // contract has no service type for "BUSINESS_PARCEL", try the short name "BP" once for this same barcode.
+      const noServiceType = (text: string) => /service_type/i.test(text)
+      const bpAlias = (text: string) => service === 'BP' && !triedBpAlias && !input.articleTypeOverride && noServiceType(text)
       if (!out.res.ok || !json?.success) {
         const detail = explainBody(json)
+        if (bpAlias(detail)) { triedBpAlias = true; input = { ...input, articleTypeOverride: 'BP' }; continue }
         if (isDuplicate(detail) && skipped < MAX_TRIES - 1) { skipped++; taken.add(serial); serial = nextFree(serial + 1); continue }
         throw new ApiFailure(`India Post booking failed (${out.res.status})${detail ? `: ${detail}` : ''}${isDuplicate(detail) ? ' (tried ' + (skipped + 1) + ' barcodes; try a different part of the series, or change the shipment details)' : ''}`, 502)
       }
       const errored = (json.error_articles || []).find((e: any) => e.barcode_no === barcode)
       if (errored) {
         const why = (errored.errors || []).join('; ')
+        if (bpAlias(why)) { triedBpAlias = true; input = { ...input, articleTypeOverride: 'BP' }; continue }
         if (isDuplicate(why) && skipped < MAX_TRIES - 1) { skipped++; taken.add(serial); serial = nextFree(serial + 1); continue }
         throw new ApiFailure(`India Post rejected the shipment: ${why}${isDuplicate(why) ? ' (tried ' + (skipped + 1) + ' barcodes; try a different part of the series, or change the shipment details)' : ''}`, 422, errored.errors)
       }
@@ -284,7 +291,7 @@ const istStamp = (d: Date) => {
 export async function fetchLabelPdf(shipment: any): Promise<Buffer> {
   const cfg = await getBookingConfig()
   const a = JSON.parse(shipment.article || '{}')
-  const isBP = a.article_type === 'BUSINESS_PARCEL'
+  const isBP = a.article_type === 'BUSINESS_PARCEL' || a.article_type === 'BP'
   // The label API (revised UAT document) also wants the booking office (name + pincode) and the payment mode.
   // The office is the drop-off office the shipment was booked at; its name comes from India Post's pincode data.
   let officeName = ''
