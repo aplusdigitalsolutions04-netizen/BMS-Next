@@ -4,6 +4,7 @@
 // booked under our own customer id, and production requires this server's static IP to be whitelisted by India Post.
 import { getCourierValues, type CourierValues } from '@/lib/courierSettings'
 import { DEFAULT_INDIAPOST_BASE_URL } from '@/lib/courierFields'
+import { logApiCall } from '@/lib/indiaPostLog'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 let S: CourierValues = {}
@@ -79,6 +80,7 @@ async function getToken(force = false): Promise<string> {
   if (!isIndiaPostConfigured()) throw new Error('India Post is not configured (fill in the username and password in Courier Settings).')
 
   const loginUrl = `${BASE_URL()}/access/login`
+  const t0 = Date.now()
   const res = await fetch(loginUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -86,6 +88,7 @@ async function getToken(force = false): Promise<string> {
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   })
   const rawText = await res.text().catch(() => '')
+  await logApiCall({ url: loginUrl, method: 'POST', request: { username: S.username, password: '********' }, status: res.status, response: rawText, ms: Date.now() - t0 })
   let json: any = null
   try { json = JSON.parse(rawText) } catch { /* not JSON */ }
   if (!res.ok || !json?.success || !json?.data?.access_token) {
@@ -121,22 +124,32 @@ function failure(res: Response, json: any, what: string): Error {
 
 async function indiaPostGet(url: string, query: Record<string, unknown> = {}): Promise<any> {
   const qs = new URLSearchParams(Object.entries(query).filter(([, v]) => v !== undefined && v !== null && v !== '').map(([k, v]) => [k, String(v)]))
-  const res = await authedFetch(`${url}${qs.toString() ? `?${qs}` : ''}`, { method: 'GET' })
+  const fullUrl = `${url}${qs.toString() ? `?${qs}` : ''}`
+  const t0 = Date.now()
+  const res = await authedFetch(fullUrl, { method: 'GET' })
   const json: any = await res.json().catch(() => null)
+  await logApiCall({ url: fullUrl, method: 'GET', status: res.status, response: json, ms: Date.now() - t0 })
   if (!res.ok || json?.success === false) throw failure(res, json, 'request')
   return json
 }
 
 export async function indiaPostPostJson(url: string, body: unknown): Promise<{ res: Response; json: any }> {
+  const t0 = Date.now()
   const res = await authedFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
   const json: any = await res.json().catch(() => null)
+  await logApiCall({ url, method: 'POST', request: body, status: res.status, response: json, ms: Date.now() - t0 })
   return { res, json }
 }
 
 /** POST JSON, return the raw response bytes (for the label PDF). */
 export async function indiaPostPostRaw(url: string, body: unknown) {
+  const t0 = Date.now()
   const res = await authedFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-  return { res, buffer: Buffer.from(await res.arrayBuffer()), contentType: res.headers.get('content-type') || '' }
+  const buffer = Buffer.from(await res.arrayBuffer())
+  const contentType = res.headers.get('content-type') || ''
+  const isPdf = /pdf/i.test(contentType) || buffer.subarray(0, 4).toString() === '%PDF'
+  await logApiCall({ url, method: 'POST', request: body, status: res.status, response: isPdf ? `[PDF file received, ${buffer.length} bytes]` : buffer.toString('utf8'), ms: Date.now() - t0 })
+  return { res, buffer, contentType }
 }
 
 /** Pincode -> delivery post offices usable as pickup / drop-off office (delivery_office_flag true, not BPO). */
@@ -212,6 +225,7 @@ export async function trackArticles(trackingIds: string[]): Promise<Map<string, 
     let res = await postBulk(batch, token)
     if (res.status === 401) { token = await getToken(true); res = await postBulk(batch, token) }
     const json: any = await res.json().catch(() => null)
+    await logApiCall({ url: `${BASE_URL()}/tracking/bulk`, method: 'POST', request: { bulk: batch }, status: res.status, response: json })
     if (!res.ok || json?.success === false) {
       throw new Error(`India Post tracking failed (${res.status})${explainBody(json) ? `: ${explainBody(json)}` : ''}`)
     }

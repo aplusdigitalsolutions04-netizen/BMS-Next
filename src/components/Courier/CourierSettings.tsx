@@ -8,6 +8,7 @@ import { useApp } from '../../store/AppContext'
 import { logAudit } from '../../utils/auditLogger'
 import { INDIAPOST_FIELDS, type CourierField } from '../../../lib/courierFields'
 import { errMsg } from './courierUi'
+import ApiLogPanel from './ApiLogPanel'
 
 type FormValue = { value?: string; fromEnv?: boolean; isSet?: boolean }
 const GROUP_ICON: Record<string, React.ReactNode> = {
@@ -147,6 +148,8 @@ export default function CourierSettings() {
           </div>
         </section>
       ))}
+
+      <ApiLogPanel />
     </div>
   )
 }
