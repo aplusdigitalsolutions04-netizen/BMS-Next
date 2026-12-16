@@ -1,11 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getShipment } from '@/lib/indiaPostBooking'
-import { requireCourier } from '@/lib/courierApi'
 
 // GET -> one shipment with its stored tracking events and the booked article details
-export async function GET(req: NextRequest, { params }: { params: Promise<{ barcode: string }> }) {
-  const auth = await requireCourier(req)
-  if (auth instanceof NextResponse) return auth
+export async function GET(_req: NextRequest, { params }: { params: Promise<{ barcode: string }> }) {
   try {
     const { barcode } = await params
     const s = await getShipment(barcode)

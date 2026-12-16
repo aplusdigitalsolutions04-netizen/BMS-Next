@@ -75,6 +75,28 @@ async function getDriveClient() {
   return driveClient
 }
 
+// Drive intermittently answers 429/5xx or drops the connection (especially during a bulk
+// upload). Those are worth a couple of quick retries; auth/permission errors are not.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function withRetry<T>(fn: () => Promise<T>, attempts = 3): Promise<T> {
+  let lastErr: unknown
+  for (let i = 0; i < attempts; i++) {
+    try {
+      return await fn()
+    } catch (err) {
+      lastErr = err
+      const e = err as { code?: number | string; status?: number; response?: { status?: number } }
+      const status = Number(e.response?.status ?? e.status ?? e.code)
+      const transient =
+        status === 429 || status === 408 || (status >= 500 && status < 600) ||
+        ['ECONNRESET', 'ETIMEDOUT', 'EAI_AGAIN', 'ENOTFOUND', 'ECONNREFUSED', 'EPIPE'].includes(String(e.code))
+      if (!transient || i === attempts - 1) break
+      await new Promise((r) => setTimeout(r, 600 * 2 ** i))
+    }
+  }
+  throw lastErr
+}
+
 function rootFolderId(): string {
   const id = process.env.GOOGLE_DRIVE_FOLDER_ID
   if (!id) throw new Error('GOOGLE_DRIVE_FOLDER_ID is not configured')
@@ -94,20 +116,20 @@ export async function findOrCreateFolder(name: string, parentId?: string): Promi
 
   const drive = await getDriveClient()
   const escapedName = name.replace(/'/g, "\\'")
-  const res = await drive.files.list({
+  const res = await withRetry<any>(() => drive.files.list({
     q: `'${parent}' in parents and mimeType='application/vnd.google-apps.folder' and name='${escapedName}' and trashed=false`,
     fields: 'files(id, name)',
     supportsAllDrives: true,
     includeItemsFromAllDrives: true,
-  })
+  }))
 
   let folderId: string | undefined = res.data.files?.[0]?.id
   if (!folderId) {
-    const created = await drive.files.create({
+    const created = await withRetry<any>(() => drive.files.create({
       requestBody: { name, mimeType: 'application/vnd.google-apps.folder', parents: [parent] },
       fields: 'id',
       supportsAllDrives: true,
-    })
+    }))
     folderId = created.data.id
   }
 
@@ -115,40 +137,15 @@ export async function findOrCreateFolder(name: string, parentId?: string): Promi
   return folderId!
 }
 
-// Renames the Drive folder named `oldName` under `parentId` to `newName`, in place -- the
-// Drive folder keeps the same id (and everything already filed inside it), only its name
-// changes. A no-op if no such folder exists yet (e.g. the app-side folder was renamed before
-// anything was ever uploaded into it, so there's nothing in Drive to rename).
-export async function renameFolderByName(parentId: string, oldName: string, newName: string): Promise<void> {
-  if (oldName === newName) return
-  const drive = await getDriveClient()
-  const escapedName = oldName.replace(/'/g, "\\'")
-  const res = await drive.files.list({
-    q: `'${parentId}' in parents and mimeType='application/vnd.google-apps.folder' and name='${escapedName}' and trashed=false`,
-    fields: 'files(id, name)',
-    supportsAllDrives: true,
-    includeItemsFromAllDrives: true,
-  })
-  const folderId = res.data.files?.[0]?.id
-  if (!folderId) return
-
-  await drive.files.update({ fileId: folderId, requestBody: { name: newName }, supportsAllDrives: true })
-
-  // findOrCreateFolder cached this folder under its old name -- drop that entry so a later
-  // upload doesn't keep resolving the stale name (and so a name collision with a genuinely
-  // different, not-yet-cached folder can't happen).
-  folderIdCache.delete(`${parentId}::${oldName}`)
-  folderIdCache.set(`${parentId}::${newName}`, folderId)
-}
-
 export async function uploadFileToDrive(buffer: Buffer, filename: string, mimeType?: string, parentFolderId?: string) {
   const drive = await getDriveClient()
-  const res = await drive.files.create({
+  // The stream is single-use, so each attempt builds a fresh one from the buffer.
+  const res = await withRetry<any>(() => drive.files.create({
     requestBody: { name: filename, parents: [parentFolderId || rootFolderId()] },
     media: { mimeType: mimeType || 'application/octet-stream', body: Readable.from(buffer) },
     fields: 'id, name, mimeType',
     supportsAllDrives: true,
-  })
+  }))
   return { id: res.data.id as string, name: res.data.name as string, mimeType: res.data.mimeType as string }
 }
 
@@ -163,31 +160,12 @@ export async function updateDriveFileContent(fileId: string, buffer: Buffer, mim
   })
 }
 
-// Reparents a file to a different Drive folder -- Drive files don't have a single "path" to
-// update, moving one means adding the new parent and removing every old one. Used when a
-// document is moved between folders in the app, so the file's actual Drive location matches
-// what the app shows instead of just the DB record changing underneath it.
-export async function moveDriveFile(fileId: string, newParentId: string) {
-  const drive = await getDriveClient()
-  const current = await drive.files.get({ fileId, fields: 'parents', supportsAllDrives: true })
-  const previousParents = (current.data.parents || []).join(',')
-  await drive.files.update({
-    fileId,
-    addParents: newParentId,
-    // Omit removeParents entirely when there's nothing to remove (a file with no parents,
-    // which can happen in some Shared Drive states) -- passing an empty string here isn't
-    // "remove nothing", it's a malformed parameter that can make the whole request error.
-    ...(previousParents ? { removeParents: previousParents } : {}),
-    supportsAllDrives: true,
-  })
-}
-
 export async function downloadDriveFile(fileId: string): Promise<Buffer> {
   const drive = await getDriveClient()
-  const res = await drive.files.get(
+  const res = await withRetry<any>(() => drive.files.get(
     { fileId, alt: 'media', supportsAllDrives: true },
     { responseType: 'arraybuffer' }
-  )
+  ))
   return Buffer.from(res.data as ArrayBuffer)
 }
 

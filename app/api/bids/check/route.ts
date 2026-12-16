@@ -13,8 +13,7 @@ export async function GET(req: NextRequest) {
     )
     const existing = rows[0] || null
     return NextResponse.json({ exists: !!existing, bid: existing })
-  } catch (e) {
-    console.error("API error:", e)
+  } catch {
     return NextResponse.json({ error: 'Check failed' }, { status: 500 })
   }
 }

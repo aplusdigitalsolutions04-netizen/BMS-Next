@@ -1,8 +1,7 @@
 'use client'
 
-import { useState, useRef, useEffect, useMemo } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import axios from 'axios';
-import * as XLSX from 'xlsx';
 import { useApp } from '../../store/AppContext';
 import { generateDocNumber, formatFileSize, getFileIcon } from '../../utils/helpers';
 import Modal from '../UI/Modal';
@@ -11,13 +10,18 @@ import type { FirmDocument, Firm } from '../../types';
 import {
   Plus, Upload, Search, Eye, Edit3, Trash2, Archive,
   RotateCcw, Download, FileText, X, Check, ChevronRight,
-  Tag, Settings2, Building2, ArrowLeft, Info, Phone, Mail, MapPin, Loader2, FolderPlus,
-  Folder as FolderIcon, FolderInput, List, LayoutGrid,
+  Tag, Settings2, Building2, ArrowLeft, Info, Phone, Mail, MapPin, Loader2,
 } from 'lucide-react';
 import { logAudit } from '../../utils/auditLogger';
+import { downloadFile, previewFile } from '../../utils/download';
+import { useUploadSettings } from '../../hooks/useUploadSettings';
 import toast from 'react-hot-toast';
 import ConfirmModal from '../UI/ConfirmModal';
 import Pagination from '../UI/Pagination';
+import { hasPerm } from '../../utils/permissions';
+import { notifyDriveWarning } from '../../utils/driveWarning';
+import { expandZips } from '../../utils/zipExtract';
+import DriveBadge from '../UI/DriveBadge';
 
 //  Step config 
 const DOC_STEPS = [
@@ -63,20 +67,12 @@ function StepIndicator({ current, darkMode }: { current: number; darkMode: boole
 //  Main Component 
 export default function DocumentManagement() {
   const { state, dispatch } = useApp();
-  const { darkMode, documents, firms, tags: allTags, selectedFirmId, masterGroups, clients } = state;
+  const { darkMode, documents, firms, tags: allTags, selectedFirmId, masterGroups } = state;
 
   const categories    = masterGroups?.find(g => g.code === 'DOC_CATEGORY')?.masterData   || [];
   const departments   = masterGroups?.find(g => g.code === 'DOC_DEPARTMENT')?.masterData || [];
   const statuses      = masterGroups?.find(g => g.code === 'DOC_STATUS')?.masterData     || [];
   const defaultStatus = statuses.find(s => s.code === 'ACTIVE')?.code || '';
-
-  // Both the list and card views look up each document's firm/category/status while
-  // rendering every row -- building these once per render (instead of `.find()`ing the full
-  // array again for every single document) keeps that O(rows x firms/categories/statuses)
-  // rescan from growing with the document list.
-  const firmById     = useMemo(() => new Map(firms.map(f => [f.id, f])), [firms]);
-  const categoryByCode = useMemo(() => new Map(categories.map(c => [c.code, c])), [categories]);
-  const statusByCode  = useMemo(() => new Map(statuses.map(s => [s.code, s])), [statuses]);
 
   const fileInputRef     = useRef<HTMLInputElement>(null);
   const bulkFileInputRef = useRef<HTMLInputElement>(null);
@@ -89,40 +85,10 @@ export default function DocumentManagement() {
   const [editing,       setEditing]       = useState<FirmDocument | null>(null);
   const [viewDoc,       setViewDoc]       = useState<FirmDocument | null>(null);
   const [docToDelete,   setDocToDelete]   = useState<FirmDocument | null>(null);
-  const [saving,        setSaving]        = useState(false);
   const [searchQuery,   setSearchQuery]   = useState('');
   const [filterStatus,  setFilterStatus]  = useState<string>('all');
   const [filterCategory,setFilterCategory]= useState<string>('all');
-  const [folders,        setFolders]        = useState<{ id: string; name: string; parentFolderId: string | null; clientCode: string | null; clientName?: string | null }[]>([]);
-  // Folder browsing is a tree: `currentFolderId` is where you're standing (null = the firm's
-  // root), and `showAllFiles` is the separate "ignore folders, show everything" flat view
-  // (the old "All Documents" tile) -- both can't be positionally the same state since "at
-  // root" and "show everything regardless of folder" need to be told apart.
-  const [currentFolderId, setCurrentFolderId] = useState<string | null>(null);
-  const [showAllFiles,    setShowAllFiles]    = useState(true);
-  const [showFolderModal,setShowFolderModal]= useState(false);
-  // Set when the New Folder modal is editing an existing folder rather than creating a new
-  // one -- same form, same modal, just a different id to PATCH instead of POST to.
-  const [editingFolderId,setEditingFolderId]= useState<string | null>(null);
-  const [newFolderName,  setNewFolderName]  = useState('');
-  const [newFolderClient,setNewFolderClient]= useState('');
-  const [creatingFolder, setCreatingFolder] = useState(false);
-  const [folderToDelete, setFolderToDelete] = useState<{ id: string; name: string } | null>(null);
-  const [deletingFolder, setDeletingFolder] = useState(false);
-  const [movingDoc,      setMovingDoc]      = useState<FirmDocument | null>(null);
-  const [moveTarget,     setMoveTarget]     = useState('');
-  const [moving,         setMoving]         = useState(false);
   const [dragOver,      setDragOver]      = useState(false);
-  // List view is the default -- a table reads faster for scanning many documents at once;
-  // cards are opt-in via the toggle for anyone who prefers them. Persisted per-browser so the
-  // choice sticks across visits instead of resetting to list every time.
-  const [docViewMode, setDocViewMode] = useState<'list' | 'card'>(() => {
-    if (typeof window === 'undefined') return 'list';
-    return (localStorage.getItem('documentsViewMode') as 'list' | 'card') || 'list';
-  });
-  useEffect(() => {
-    try { localStorage.setItem('documentsViewMode', docViewMode); } catch {}
-  }, [docViewMode]);
 
   // Bulk upload
   const [showBulkModal,  setShowBulkModal]  = useState(false);
@@ -130,169 +96,19 @@ export default function DocumentManagement() {
   const [bulkUploading,  setBulkUploading]  = useState(false);
   const [bulkProgress,   setBulkProgress]   = useState(0);
   const [bulkResults,    setBulkResults]    = useState<{ name: string; ok: boolean; msg: string }[]>([]);
-  const [bulkFolderName, setBulkFolderName] = useState('');
 
   const emptyForm = {
     firmId: selectedFirmId || '', title: '', documentNumber: '',
     categoryId: '', departmentId: '', statusId: defaultStatus,
     issueDate: '', expiryDate: '', description: '',
-    tags: [] as string[], keywords: '', folderName: '',
+    tags: [] as string[], keywords: '',
     fileName: '', fileSize: 0, fileType: '', fileObj: null as File | null,
-    // Challan-style fields, only shown/used when the chosen folder is client-tagged.
-    extractedDate: '', challanNumber: '', extractedClientName: '', productName: '', quantity: '', mrp: '',
   };
   const [form, setForm] = useState(emptyForm);
-  // null = not asked yet, true = user chose to extract (or extraction finished), false = user
-  // chose to skip. Reset whenever a new file is picked so re-attaching a file re-asks.
-  const [extractChoice, setExtractChoice] = useState<boolean | null>(null);
-  const [extracting, setExtracting] = useState(false);
 
   // Only company/firm documents belong here -- AI-generated T&C docs and documents uploaded
   // against a bid (bidDocumentId set) live in the Bid Documents tab instead.
   const activeDocuments = documents.filter(d => !d.isDeleted && !d.fileName?.startsWith('generated_') && !d.bidDocumentId);
-
-  // A folder can nest inside another one -- a document's `folderName` stores its full "/"
-  // separated location (e.g. "Compliance/2024"), matching what lib/uploads.ts uses to build
-  // the equivalent nested Drive folder path. These helpers turn the flat `folders` list (each
-  // row just knows its own name + parentFolderId) into that path string, and back into a tree
-  // for the drill-down browser below.
-  const folderById = useMemo(() => new Map(folders.map(f => [f.id, f])), [folders]);
-  const folderPathMap = useMemo(() => {
-    const map = new Map<string, string>();
-    const resolve = (id: string): string => {
-      if (map.has(id)) return map.get(id)!;
-      const f = folderById.get(id);
-      if (!f) return '';
-      const path = f.parentFolderId ? `${resolve(f.parentFolderId)}/${f.name}` : f.name;
-      map.set(id, path);
-      return path;
-    };
-    folders.forEach(f => resolve(f.id));
-    return map;
-  }, [folders, folderById]);
-  const folderPath = (id: string | null): string => (id ? folderPathMap.get(id) || '' : '');
-  const currentFolderPath = folderPath(currentFolderId);
-  const childFolders = useMemo(
-    () => folders.filter(f => (f.parentFolderId || null) === currentFolderId),
-    [folders, currentFolderId]
-  );
-  // Ancestor chain from the firm root down to the folder currently being browsed, for the
-  // breadcrumb trail.
-  const breadcrumbChain = useMemo(() => {
-    const chain: { id: string; name: string }[] = [];
-    let cur = currentFolderId ? folderById.get(currentFolderId) : undefined;
-    while (cur) {
-      chain.unshift({ id: cur.id, name: cur.name });
-      cur = cur.parentFolderId ? folderById.get(cur.parentFolderId) : undefined;
-    }
-    return chain;
-  }, [currentFolderId, folderById]);
-  // Every folder as a flat, depth-indented option for the plain <select> pickers (upload
-  // form, move dialog, bulk upload) -- these let you file a document anywhere in the tree
-  // directly, without having to browse into it first.
-  const folderOptions = useMemo(
-    () => folders
-      .map(f => ({ id: f.id, name: f.name, clientName: f.clientName || null, path: folderPathMap.get(f.id) || f.name, depth: (folderPathMap.get(f.id) || '').split('/').length - 1 }))
-      .sort((a, b) => a.path.localeCompare(b.path)),
-    [folders, folderPathMap]
-  );
-  // Whether the folder currently chosen in the upload form is tagged to a specific client --
-  // that's what triggers the "extract data from this document?" prompt.
-  const selectedFolderClientName = form.folderName
-    ? folderOptions.find(f => f.path === form.folderName)?.clientName || null
-    : null;
-
-  function openEditFolder(f: { id: string; name: string; clientCode: string | null }) {
-    setEditingFolderId(f.id);
-    setNewFolderName(f.name);
-    setNewFolderClient(f.clientCode || '');
-    setShowFolderModal(true);
-  }
-
-  async function handleSaveFolder() {
-    if (!selectedFirm) return;
-    const name = newFolderName.trim();
-    if (!name) { toast.error('Folder name is required'); return; }
-    setCreatingFolder(true);
-    try {
-      if (editingFolderId) {
-        const oldPath = folderPath(editingFolderId);
-        await axios.patch(`/api/document-folders/${editingFolderId}`, {
-          firmId: selectedFirm, name, clientCode: newFolderClient || null,
-        });
-        toast.success('Folder updated');
-        // Renaming doesn't move a folder, so its parent segment is unchanged -- only the
-        // last path segment (its own name) does. Patch every already-loaded document whose
-        // folderName carried the old path (exactly, or as a subfolder prefix) so the list
-        // reflects the new name immediately instead of waiting for the next 30s poll.
-        const parentPath = oldPath.includes('/') ? oldPath.slice(0, oldPath.lastIndexOf('/')) : '';
-        const newPath = parentPath ? `${parentPath}/${name}` : name;
-        if (newPath !== oldPath) {
-          documents.forEach(d => {
-            if (d.folderName === oldPath) {
-              dispatch({ type: 'UPDATE_DOCUMENT', payload: { ...d, folderName: newPath } });
-            } else if (d.folderName && d.folderName.startsWith(`${oldPath}/`)) {
-              dispatch({ type: 'UPDATE_DOCUMENT', payload: { ...d, folderName: newPath + d.folderName.slice(oldPath.length) } });
-            }
-          });
-        }
-      } else {
-        await axios.post('/api/document-folders', {
-          firmId: selectedFirm, name, parentFolderId: currentFolderId,
-          clientCode: newFolderClient || null,
-          createdBy: state.currentUser.fullName || state.currentUser.username,
-        });
-        toast.success('Folder created');
-      }
-      setNewFolderName('');
-      setNewFolderClient('');
-      setEditingFolderId(null);
-      setShowFolderModal(false);
-      await fetchFolders(selectedFirm);
-    } catch (e) {
-      const msg = axios.isAxiosError(e) && e.response?.data?.error ? e.response.data.error : `Failed to ${editingFolderId ? 'update' : 'create'} folder`;
-      toast.error(msg);
-    } finally {
-      setCreatingFolder(false);
-    }
-  }
-
-  async function handleDeleteFolder() {
-    if (!folderToDelete || !selectedFirm) return;
-    setDeletingFolder(true);
-    try {
-      await axios.delete(`/api/document-folders/${folderToDelete.id}`, { params: { firmId: selectedFirm } });
-      toast.success('Folder deleted');
-      setFolderToDelete(null);
-      await fetchFolders(selectedFirm);
-    } catch (e) {
-      const msg = axios.isAxiosError(e) && e.response?.data?.error ? e.response.data.error : 'Failed to delete folder';
-      toast.error(msg);
-    } finally {
-      setDeletingFolder(false);
-    }
-  }
-
-  function openMoveDoc(doc: FirmDocument) {
-    setMovingDoc(doc);
-    setMoveTarget(doc.folderName || '');
-  }
-
-  async function handleMoveDocument() {
-    if (!movingDoc) return;
-    setMoving(true);
-    try {
-      await axios.patch(`/api/documents/${movingDoc.id}/move-folder`, { folderName: moveTarget || null });
-      dispatch({ type: 'UPDATE_DOCUMENT', payload: { ...movingDoc, folderName: moveTarget || null } });
-      toast.success(moveTarget ? `Moved to "${moveTarget}"` : 'Removed from folder');
-      setMovingDoc(null);
-    } catch (e) {
-      const msg = axios.isAxiosError(e) && e.response?.data?.error ? e.response.data.error : 'Failed to move document';
-      toast.error(msg);
-    } finally {
-      setMoving(false);
-    }
-  }
 
   const filtered = activeDocuments.filter(d => {
     if (selectedFirm && d.firmId !== selectedFirm) return false;
@@ -302,7 +118,6 @@ export default function DocumentManagement() {
     if (filterStatus === 'archived' && !d.isArchived) return false;
     if (filterStatus === 'review'   && d.statusId !== 'PENDING_REVIEW') return false;
     if (filterCategory !== 'all'    && d.categoryId !== filterCategory) return false;
-    if (!showAllFiles               && (d.folderName || '') !== currentFolderPath) return false;
     if (searchQuery) {
       const q = searchQuery.toLowerCase();
       const firm = firms.find(f => f.id === d.firmId);
@@ -314,33 +129,12 @@ export default function DocumentManagement() {
 
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(12);
-  useEffect(() => { setCurrentPage(1); }, [selectedFirm, filterStatus, filterCategory, currentFolderId, showAllFiles, searchQuery, pageSize]);
-
-  // Folders are created explicitly (see the "New Folder" button below) rather than derived
-  // from documents, so an empty folder is still selectable when uploading -- refetch
-  // whenever the firm in view changes, and reset filter/state that no longer apply to it.
-  async function fetchFolders(firmId: string) {
-    try {
-      const res = await axios.get('/api/document-folders', { params: { firmId } });
-      setFolders(res.data);
-    } catch {
-      setFolders([]);
-    }
-  }
-  useEffect(() => {
-    setShowAllFiles(true);
-    setCurrentFolderId(null);
-    if (selectedFirm) fetchFolders(selectedFirm);
-    else setFolders([]);
-  }, [selectedFirm]);
+  useEffect(() => { setCurrentPage(1); }, [selectedFirm, filterStatus, filterCategory, searchQuery, pageSize]);
   const paginated = filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 
   function openAdd() {
     setEditing(null);
-    // Default to whatever folder is currently being browsed, so uploading from inside
-    // "Compliance/2024" doesn't drop the file back at the root by default.
-    setForm({ ...emptyForm, firmId: selectedFirm || '', documentNumber: generateDocNumber(state.documents), folderName: !showAllFiles ? currentFolderPath : '' });
-    setExtractChoice(null);
+    setForm({ ...emptyForm, firmId: selectedFirm || '', documentNumber: generateDocNumber(state.documents) });
     setDocStep(1);
     setShowModal(true);
   }
@@ -351,16 +145,9 @@ export default function DocumentManagement() {
       firmId: doc.firmId, title: doc.title, documentNumber: doc.documentNumber,
       categoryId: doc.categoryId, departmentId: doc.departmentId, statusId: doc.statusId,
       issueDate: doc.issueDate, expiryDate: doc.expiryDate, description: doc.description,
-      tags: doc.tags, keywords: doc.keywords, folderName: doc.folderName || '', fileName: doc.fileName,
+      tags: doc.tags, keywords: doc.keywords, fileName: doc.fileName,
       fileSize: doc.fileSize, fileType: doc.fileType, fileObj: null,
-      extractedDate: doc.extractedDate || '', challanNumber: doc.challanNumber || '',
-      extractedClientName: doc.extractedClientName || '', productName: doc.productName || '',
-      quantity: doc.quantity || '', mrp: doc.mrp != null ? String(doc.mrp) : '',
     });
-    // Editing an existing document with a file already attached -- no fresh file to run
-    // extraction on, so just show the (possibly already-filled) fields directly rather than
-    // asking the extract-or-skip question again.
-    setExtractChoice(doc.fileName ? true : null);
     setDocStep(1);
     setShowModal(true);
   }
@@ -381,11 +168,6 @@ export default function DocumentManagement() {
   async function handleSave() {
     if (!form.firmId)       { toast.error('Please select a Firm'); return; }
     if (!form.title.trim()) { toast.error('Document Title is required'); return; }
-    // A file upload can take several seconds (large PDF, slow connection to Drive) -- without
-    // this guard, a user re-clicking "Upload Document" while waiting fired a fresh POST every
-    // time, saving the same document 4-5 times over.
-    if (saving) return;
-    setSaving(true);
 
     try {
       const fd = new FormData();
@@ -400,16 +182,6 @@ export default function DocumentManagement() {
       if (form.description)  fd.append('description', form.description);
       if (form.keywords)     fd.append('keywords',   form.keywords);
       if (form.tags?.length) fd.append('tags', form.tags.join(','));
-      if (form.folderName.trim()) fd.append('folderName', form.folderName.trim());
-      // Challan-style fields only apply when the chosen folder is client-tagged.
-      if (selectedFolderClientName) {
-        if (form.extractedDate)         fd.append('extractedDate', form.extractedDate);
-        if (form.challanNumber.trim())  fd.append('challanNumber', form.challanNumber.trim());
-        if (form.extractedClientName.trim()) fd.append('extractedClientName', form.extractedClientName.trim());
-        if (form.productName.trim())    fd.append('productName', form.productName.trim());
-        if (form.quantity.trim())       fd.append('quantity', form.quantity.trim());
-        if (form.mrp.trim())            fd.append('mrp', form.mrp.trim());
-      }
       fd.append('uploadedBy', state.currentUser.fullName || state.currentUser.username);
       if (form.fileObj) fd.append('file', form.fileObj);
 
@@ -418,6 +190,7 @@ export default function DocumentManagement() {
         : await axios.post('/api/documents', fd, { headers: { 'Content-Type': 'multipart/form-data' } });
 
       const d = res.data;
+      notifyDriveWarning(d);
       const parsedTags = d.meta?.tags ? d.meta.tags.split(',') : [];
       const updatedDoc: FirmDocument = {
         id: d.id, firmId: d.firmId, title: d.title, documentNumber: d.documentNumber,
@@ -425,20 +198,13 @@ export default function DocumentManagement() {
         statusId: d.meta?.statusCode || '', issueDate: d.issueDate || '', expiryDate: d.expiryDate || '',
         description: d.meta?.description || '', tags: parsedTags, keywords: d.meta?.keywords || '',
         fileName: d.meta?.fileName || '', fileSize: d.meta?.fileSize || 0, fileType: d.meta?.fileType || '',
-        filePath: d.meta?.filePath || '', uploadedBy: d.meta?.uploadedBy || '',
+        filePath: d.meta?.filePath || '', onDrive: d.driveWarning ? false : (d.meta?.filePath ? true : null), uploadedBy: d.meta?.uploadedBy || '',
         uploadDate: d.meta?.uploadDate || d.createdOn, version: d.meta?.version || 1,
-        folderName: d.meta?.folderName || null,
         isArchived: d.isArchived, isDeleted: d.isDeleted,
         approvalStatus: (d.meta?.approvalStatus as 'PENDING' | 'APPROVED' | 'REJECTED') || 'PENDING',
         approvedBy: d.meta?.approvedBy || null,
         approvedOn: d.meta?.approvedOn || null,
         approvalNote: d.meta?.approvalNote || null,
-        extractedDate: d.meta?.extractedDate || null,
-        challanNumber: d.meta?.challanNumber || null,
-        extractedClientName: d.meta?.extractedClientName || null,
-        productName: d.meta?.productName || null,
-        quantity: d.meta?.quantity || null,
-        mrp: d.meta?.mrp ?? null,
         createdBy: 'system', createdOn: d.createdOn, updatedBy: 'system', updatedOn: d.createdOn,
       };
 
@@ -456,48 +222,28 @@ export default function DocumentManagement() {
       setEditing(null);
     } catch (e) {
       console.error(e);
-      const msg = axios.isAxiosError(e) && e.response?.data?.error ? e.response.data.error : 'Failed to save document';
-      toast.error(msg);
-    } finally {
-      setSaving(false);
+      const detail = axios.isAxiosError(e) ? e.response?.data?.detail : '';
+      toast.error(detail ? `Failed to save document: ${detail}` : 'Failed to save document');
     }
+  }
+
+  // Same limit as middlewareClientMaxBodySize in next.config.ts.
+  const MAX_UPLOAD_MB = useUploadSettings().maxFileMb;   // set by an Admin under Settings > General
+  function tooBig(f: File) {
+    if (f.size <= MAX_UPLOAD_MB * 1024 * 1024) return false;
+    toast.error(`'${f.name}' is ${formatFileSize(f.size)}. Maximum file size is ${MAX_UPLOAD_MB} MB.`);
+    return true;
   }
 
   function handleFileDrop(e: React.DragEvent) {
     e.preventDefault(); setDragOver(false);
     const f = e.dataTransfer.files[0];
-    if (f) { setForm(prev => ({ ...prev, fileName: f.name, fileSize: f.size, fileType: f.type, fileObj: f })); setExtractChoice(null); }
+    if (f && !tooBig(f)) setForm(prev => ({ ...prev, fileName: f.name, fileSize: f.size, fileType: f.type, fileObj: f }));
   }
 
   function handleFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
     const f = e.target.files?.[0];
-    if (f) { setForm(prev => ({ ...prev, fileName: f.name, fileSize: f.size, fileType: f.type, fileObj: f })); setExtractChoice(null); }
-  }
-
-  async function handleExtractChoice(shouldExtract: boolean) {
-    setExtractChoice(shouldExtract);
-    if (!shouldExtract || !form.fileObj) return;
-    setExtracting(true);
-    try {
-      const fd = new FormData();
-      fd.append('file', form.fileObj);
-      const res = await axios.post('/api/documents/extract', fd, { headers: { 'Content-Type': 'multipart/form-data' } });
-      setForm(prev => ({
-        ...prev,
-        extractedDate: res.data.date || '',
-        challanNumber: res.data.challanNumber || '',
-        extractedClientName: res.data.clientName || '',
-        productName: res.data.productName || '',
-        quantity: res.data.quantity || '',
-      }));
-      toast.success('Data extracted -- review and edit below before saving');
-    } catch (e) {
-      const msg = axios.isAxiosError(e) && e.response?.data?.error ? e.response.data.error : 'Failed to extract data from document';
-      toast.error(msg);
-      // Fields stay editable/blank so the user can still fill them in by hand.
-    } finally {
-      setExtracting(false);
-    }
+    if (f && !tooBig(f)) setForm(prev => ({ ...prev, fileName: f.name, fileSize: f.size, fileType: f.type, fileObj: f }));
   }
 
   function toggleTag(tagId: string) {
@@ -507,76 +253,24 @@ export default function DocumentManagement() {
     }));
   }
 
-  function handleDownload(doc: FirmDocument) {
-    if (doc.filePath) window.open(`/api/documents/${doc.id}/download`, '_blank');
-    else toast.error('No file uploaded for this document');
+  async function handleDownload(doc: FirmDocument) {
+    if (!doc.filePath) { toast.error('No file uploaded for this document'); return; }
+    try {
+      await downloadFile(`/api/documents/${doc.id}/download`, doc.fileName || 'download');
+    } catch {
+      toast.error('Download failed. Please try again.');
+    }
   }
 
   function handlePreview(doc: FirmDocument) {
-    if (doc.filePath) window.open(`${doc.filePath}`, '_blank');
+    if (doc.filePath) previewFile(doc.filePath, doc.fileName).catch(e => toast.error(e instanceof Error ? e.message : 'Preview failed'));
     else toast.error('No file uploaded for this document');
-  }
-
-  // Exports whatever's currently on screen (respects search/category/status filters and the
-  // folder being browsed) -- one row per document, with a clickable "Open Document" link that
-  // goes straight to the file. Uses the plain /uploads/... path (same one handlePreview opens
-  // directly) rather than the /api/documents/[id]/download route, since that route sits behind
-  // middleware.ts's JWT check -- a link opened outside the app (from Excel) carries no
-  // Authorization header and would just 401. The static file route has no such gate.
-  function exportToExcel() {
-    if (filtered.length === 0) { toast.error('No documents to export'); return; }
-
-    const rows = filtered.map((d, i) => {
-      const firm = firms.find(f => f.id === d.firmId);
-      const category = categories.find(c => c.code === d.categoryId);
-      const department = departments.find(dp => dp.code === d.departmentId);
-      const status = statuses.find(s => s.code === d.statusId);
-      return {
-        '#': i + 1,
-        'Document': d.title,
-        'Document Number': d.documentNumber,
-        'Firm': firm?.name || '',
-        'Folder': d.folderName || '',
-        'Category': category?.value || '',
-        'Department': department?.value || '',
-        'Status': status?.value || '',
-        'Issue Date': d.issueDate ? d.issueDate.slice(0, 10) : '',
-        'Expiry Date': d.expiryDate ? d.expiryDate.slice(0, 10) : '',
-        'File Name': d.fileName || '',
-        'File Size (KB)': d.fileSize ? Math.round(d.fileSize / 1024) : '',
-        'Uploaded By': d.uploadedBy || '',
-        'Upload Date': d.uploadDate ? d.uploadDate.slice(0, 10) : '',
-        'Challan No.': d.challanNumber || '',
-        'Challan Date': d.extractedDate ? String(d.extractedDate).slice(0, 10) : '',
-        'Client Name': d.extractedClientName || '',
-        'Product Name': d.productName || '',
-        'Quantity': d.quantity || '',
-        'MRP': d.mrp ?? '',
-        'Document Link': d.filePath ? 'Open Document' : 'No file attached',
-      };
-    });
-
-    const worksheet = XLSX.utils.json_to_sheet(rows);
-    const linkColIndex = Object.keys(rows[0]).indexOf('Document Link');
-    filtered.forEach((d, i) => {
-      if (!d.filePath) return;
-      const cellRef = XLSX.utils.encode_cell({ r: i + 1, c: linkColIndex }); // +1 skips the header row
-      const cell = worksheet[cellRef];
-      if (cell) cell.l = { Target: `${window.location.origin}${d.filePath}`, Tooltip: 'Open document' };
-    });
-    worksheet['!cols'] = Object.keys(rows[0]).map(k => ({ wch: Math.max(k.length, 14) }));
-
-    const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, worksheet, 'Documents');
-    const firmLabel = selectedFirm ? (firms.find(f => f.id === selectedFirm)?.name || 'Documents').replace(/[^\w.\- ]/g, '_') : 'All-Firms';
-    XLSX.writeFile(workbook, `documents-${firmLabel}-${new Date().toISOString().slice(0, 10)}.xlsx`);
   }
 
   function openBulkModal() {
     setBulkFiles([]);
     setBulkResults([]);
     setBulkProgress(0);
-    setBulkFolderName(!showAllFiles ? currentFolderPath : '');
     setShowBulkModal(true);
   }
 
@@ -587,20 +281,37 @@ export default function DocumentManagement() {
     setBulkProgress(0);
     setBulkResults([]);
     const results: { name: string; ok: boolean; msg: string }[] = [];
+    // `state.documents` is a render-time snapshot -- it doesn't see the docs added earlier
+    // in this same loop, so calling generateDocNumber() each iteration handed every file the
+    // same number. Take the starting number once and count up locally instead.
+    const firstNumber = generateDocNumber(state.documents);
+    const numPrefix = firstNumber.slice(0, firstNumber.lastIndexOf('-') + 1);
+    const startNum = parseInt(firstNumber.slice(firstNumber.lastIndexOf('-') + 1), 10);
     for (let i = 0; i < bulkFiles.length; i++) {
       const file = bulkFiles[i];
       const titleName = file.name.replace(/\.[^/.]+$/, '');
       try {
-        const fd = new FormData();
-        fd.append('firmId', selectedFirm);
-        fd.append('title', titleName);
-        fd.append('documentNumber', generateDocNumber(state.documents));
-        fd.append('statusCode', defaultStatus);
-        if (bulkFolderName.trim()) fd.append('folderName', bulkFolderName.trim());
-        fd.append('uploadedBy', state.currentUser.fullName || state.currentUser.username);
-        fd.append('file', file);
-        const res = await axios.post('/api/documents', fd, { headers: { 'Content-Type': 'multipart/form-data' } });
+        const docNumber = `${numPrefix}${String(startNum + i).padStart(3, '0')}`;
+        const buildForm = () => {
+          const fd = new FormData();
+          fd.append('firmId', selectedFirm);
+          fd.append('title', titleName);
+          fd.append('documentNumber', docNumber);
+          fd.append('statusCode', defaultStatus);
+          fd.append('uploadedBy', state.currentUser.fullName || state.currentUser.username);
+          fd.append('file', file);
+          return fd;
+        };
+        const post = () => axios.post('/api/documents', buildForm(), { headers: { 'Content-Type': 'multipart/form-data' } });
+        // One automatic retry -- uploads to Drive fail intermittently, and a second attempt
+        // almost always goes through.
+        const res = await post().catch(async (err) => {
+          if (axios.isAxiosError(err) && err.response && err.response.status < 500) throw err;
+          await new Promise(r => setTimeout(r, 1200));
+          return post();
+        });
         const d = res.data;
+        notifyDriveWarning(d);
         const parsedTags = d.meta?.tags ? d.meta.tags.split(',') : [];
         const newDoc: FirmDocument = {
           id: d.id, firmId: d.firmId, title: d.title, documentNumber: d.documentNumber,
@@ -608,9 +319,8 @@ export default function DocumentManagement() {
           statusId: d.meta?.statusCode || '', issueDate: d.issueDate || '', expiryDate: d.expiryDate || '',
           description: d.meta?.description || '', tags: parsedTags, keywords: d.meta?.keywords || '',
           fileName: d.meta?.fileName || '', fileSize: d.meta?.fileSize || 0, fileType: d.meta?.fileType || '',
-          filePath: d.meta?.filePath || '', uploadedBy: d.meta?.uploadedBy || '',
+          filePath: d.meta?.filePath || '', onDrive: d.driveWarning ? false : (d.meta?.filePath ? true : null), uploadedBy: d.meta?.uploadedBy || '',
           uploadDate: d.meta?.uploadDate || d.createdOn, version: d.meta?.version || 1,
-          folderName: d.meta?.folderName || null,
           isArchived: d.isArchived, isDeleted: d.isDeleted,
           approvalStatus: (d.meta?.approvalStatus as 'PENDING' | 'APPROVED' | 'REJECTED') || 'PENDING',
           approvedBy: d.meta?.approvedBy || null,
@@ -620,8 +330,9 @@ export default function DocumentManagement() {
         };
         dispatch({ type: 'ADD_DOCUMENT', payload: newDoc });
         results.push({ name: file.name, ok: true, msg: 'Uploaded' });
-      } catch {
-        results.push({ name: file.name, ok: false, msg: 'Upload failed' });
+      } catch (err) {
+        const detail = axios.isAxiosError(err) ? (err.response?.data?.detail || err.response?.data?.error) : '';
+        results.push({ name: file.name, ok: false, msg: detail ? `Upload failed: ${detail}` : 'Upload failed' });
       }
       setBulkProgress(i + 1);
       setBulkResults([...results]);
@@ -655,9 +366,9 @@ export default function DocumentManagement() {
               <p className={`text-sm ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>Select a company to view all its documents</p>
             </div>
             <div className="flex items-center gap-2">
-              <button onClick={openAdd} className="flex items-center gap-2 px-5 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-xl text-sm font-medium hover:shadow-lg hover:shadow-blue-500/25 transition">
+              {hasPerm(state, 'upload') && <button onClick={openAdd} className="flex items-center gap-2 px-5 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-xl text-sm font-medium hover:shadow-lg hover:shadow-blue-500/25 transition">
                 <Plus size={18} /> Upload Document
-              </button>
+              </button>}
             </div>
           </div>
 
@@ -769,127 +480,14 @@ export default function DocumentManagement() {
           >
             <Info size={16} /> Company Details
           </button>
-          <button
-            onClick={() => {
-              setEditingFolderId(null);
-              setNewFolderName('');
-              // Default to the client of the folder being browsed into -- a subfolder of a
-              // client-tagged folder should stay tagged to that same client unless changed.
-              setNewFolderClient((currentFolderId && folderById.get(currentFolderId)?.clientCode) || '');
-              setShowFolderModal(true);
-            }}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium border transition ${
-              darkMode ? 'border-gray-600 text-gray-300 hover:bg-gray-700' : 'border-gray-200 text-gray-600 hover:bg-gray-50'
-            }`}
-          >
-            <FolderPlus size={16} /> New Folder
-          </button>
-          <button
-            onClick={exportToExcel}
-            title="Export the documents currently shown to Excel, with a clickable link to each file"
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium border transition ${
-              darkMode ? 'border-gray-600 text-gray-300 hover:bg-gray-700' : 'border-gray-200 text-gray-600 hover:bg-gray-50'
-            }`}
-          >
-            <Download size={16} /> Export to Excel
-          </button>
-          <button onClick={openBulkModal} className="flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-violet-500 to-purple-600 text-white rounded-xl text-sm font-medium hover:shadow-lg hover:shadow-violet-500/25 transition">
+          {hasPerm(state, 'upload') && <button onClick={openBulkModal} className="flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-violet-500 to-purple-600 text-white rounded-xl text-sm font-medium hover:shadow-lg hover:shadow-violet-500/25 transition">
             <Upload size={16} /> Bulk Upload
-          </button>
-          <button onClick={openAdd} className="flex items-center gap-2 px-5 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-xl text-sm font-medium hover:shadow-lg hover:shadow-blue-500/25 transition">
+          </button>}
+          {hasPerm(state, 'upload') && <button onClick={openAdd} className="flex items-center gap-2 px-5 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-xl text-sm font-medium hover:shadow-lg hover:shadow-blue-500/25 transition">
             <Plus size={18} /> Upload Document
-          </button>
+          </button>}
         </div>
       </div>
-
-      {/* Folders -- shown as its own section, above search/filters, so every folder created
-          for this firm is immediately visible (even with 0 documents in it yet) instead of
-          being buried as a small chip inside the filter panel below the search bar. Folders
-          can nest, so clicking one drills into it (revealing its own subfolders below) rather
-          than just filtering in place -- same tree-browsing idea as any file explorer. */}
-      {(folders.length > 0 || currentFolderId !== null) && (
-        <div className={`${cardBg} rounded-2xl border p-4`}>
-          <div className="mb-3">
-            <p className={`text-xs font-semibold uppercase tracking-wider mb-1.5 ${darkMode ? 'text-gray-500' : 'text-gray-400'}`}>Folders</p>
-            {currentFolderId !== null && (
-              <nav className="flex items-center gap-2 text-sm font-semibold flex-wrap">
-                <button onClick={() => setCurrentFolderId(null)}
-                  className={`hover:underline transition ${darkMode ? 'text-gray-300 hover:text-white' : 'text-gray-600 hover:text-gray-900'}`}>
-                  {firms.find(f => f.id === selectedFirm)?.name || 'Root'}
-                </button>
-                {breadcrumbChain.map((b, i) => {
-                  const isCurrent = i === breadcrumbChain.length - 1;
-                  return (
-                    <span key={b.id} className="flex items-center gap-2">
-                      <ChevronRight size={14} className={darkMode ? 'text-gray-600' : 'text-gray-400'} />
-                      {isCurrent ? (
-                        <span className={`font-bold ${darkMode ? 'text-white' : 'text-gray-900'}`}>{b.name}</span>
-                      ) : (
-                        <button onClick={() => setCurrentFolderId(b.id)}
-                          className={`hover:underline transition ${darkMode ? 'text-gray-300 hover:text-white' : 'text-gray-600 hover:text-gray-900'}`}>
-                          {b.name}
-                        </button>
-                      )}
-                    </span>
-                  );
-                })}
-              </nav>
-            )}
-          </div>
-          <div className="flex flex-wrap gap-3">
-            <button onClick={() => { setShowAllFiles(true); setCurrentFolderId(null); }}
-              className={`flex items-center gap-3 px-4 py-3 rounded-xl border text-left transition ${
-                showAllFiles
-                  ? (darkMode ? 'border-blue-500 bg-blue-900/20' : 'border-blue-400 bg-blue-50')
-                  : (darkMode ? 'border-gray-700 hover:bg-gray-700/40' : 'border-gray-200 hover:bg-gray-50')
-              }`}>
-              <FileText size={20} className={darkMode ? 'text-gray-400' : 'text-gray-500'} />
-              <div>
-                <p className={`text-sm font-medium ${darkMode ? 'text-white' : 'text-gray-900'}`}>All Documents</p>
-                <p className={`text-xs ${darkMode ? 'text-gray-500' : 'text-gray-400'}`}>
-                  {activeDocuments.filter(d => d.firmId === selectedFirm).length} files
-                </p>
-              </div>
-            </button>
-            {childFolders.map(f => {
-              const path = folderPath(f.id);
-              const count = activeDocuments.filter(d => d.firmId === selectedFirm && d.folderName === path).length;
-              const subCount = folders.filter(sf => sf.parentFolderId === f.id).length;
-              return (
-                <div key={f.id} role="button" tabIndex={0}
-                  onClick={() => { setShowAllFiles(false); setCurrentFolderId(f.id); }}
-                  onKeyDown={e => { if (e.key === 'Enter') { setShowAllFiles(false); setCurrentFolderId(f.id); } }}
-                  className={`group flex items-center gap-3 px-4 py-3 rounded-xl border text-left transition cursor-pointer ${darkMode ? 'border-gray-700 hover:bg-gray-700/40' : 'border-gray-200 hover:bg-gray-50'}`}>
-                  <FolderIcon size={20} className={darkMode ? 'text-gray-400' : 'text-gray-500'} />
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <p className={`text-sm font-medium truncate max-w-[160px] ${darkMode ? 'text-white' : 'text-gray-900'}`}>{f.name}</p>
-                      {f.clientName && (
-                        <span className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-full whitespace-nowrap ${darkMode ? 'bg-violet-900/40 text-violet-300' : 'bg-violet-100 text-violet-600'}`}>
-                          {f.clientName}
-                        </span>
-                      )}
-                    </div>
-                    <p className={`text-xs ${darkMode ? 'text-gray-500' : 'text-gray-400'}`}>
-                      {count} files{subCount > 0 ? ` · ${subCount} subfolder${subCount > 1 ? 's' : ''}` : ''}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition">
-                    <button title="Rename / edit folder" onClick={e => { e.stopPropagation(); openEditFolder(f); }}
-                      className={`p-1.5 rounded-lg ${darkMode ? 'hover:bg-gray-600 text-blue-400' : 'hover:bg-blue-50 text-blue-500'}`}>
-                      <Edit3 size={13} />
-                    </button>
-                    <button title="Delete folder" onClick={e => { e.stopPropagation(); setFolderToDelete({ id: f.id, name: f.name }); }}
-                      className={`p-1.5 rounded-lg ${darkMode ? 'hover:bg-gray-600 text-red-400' : 'hover:bg-red-50 text-red-500'}`}>
-                      <Trash2 size={13} />
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
 
       {/* Filters */}
       <div className={`${cardBg} rounded-2xl border p-4`}>
@@ -914,99 +512,12 @@ export default function DocumentManagement() {
         </div>
       </div>
 
-      {/* View toggle */}
-      <div className="flex items-center justify-between">
-        <p className={`text-sm ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>{filtered.length} documents</p>
-        <div className={`flex items-center gap-1 p-1 rounded-xl border ${darkMode ? 'border-gray-700 bg-gray-800' : 'border-gray-200 bg-white'}`}>
-          <button onClick={() => setDocViewMode('list')} title="List view"
-            className={`p-1.5 rounded-lg transition ${docViewMode === 'list' ? 'bg-blue-600 text-white' : darkMode ? 'text-gray-400 hover:bg-gray-700' : 'text-gray-500 hover:bg-gray-100'}`}>
-            <List size={16} />
-          </button>
-          <button onClick={() => setDocViewMode('card')} title="Card view"
-            className={`p-1.5 rounded-lg transition ${docViewMode === 'card' ? 'bg-blue-600 text-white' : darkMode ? 'text-gray-400 hover:bg-gray-700' : 'text-gray-500 hover:bg-gray-100'}`}>
-            <LayoutGrid size={16} />
-          </button>
-        </div>
-      </div>
-
-      {/* List (default) */}
-      {docViewMode === 'list' && filtered.length > 0 && (
-        <div className={`${cardBg} rounded-2xl border overflow-hidden`}>
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className={`border-b text-left ${darkMode ? 'border-gray-700' : 'border-gray-200'}`}>
-                  <th className={`px-4 py-3 font-medium w-10 ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>#</th>
-                  <th className={`px-4 py-3 font-medium ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>Document</th>
-                  <th className={`px-4 py-3 font-medium ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>Firm</th>
-                  <th className={`px-4 py-3 font-medium ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>Folder</th>
-                  <th className={`px-4 py-3 font-medium ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>Category</th>
-                  <th className={`px-4 py-3 font-medium ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>Status</th>
-                  <th className={`px-4 py-3 font-medium ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>Size</th>
-                  <th className={`px-4 py-3 font-medium ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>Uploaded</th>
-                  <th className={`px-4 py-3 font-medium text-right ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {paginated.map((doc, i) => {
-                  const firm     = firmById.get(doc.firmId);
-                  const category = categoryByCode.get(doc.categoryId);
-                  const status   = statusByCode.get(doc.statusId);
-                  return (
-                    <tr key={doc.id} className={`border-b last:border-b-0 group ${darkMode ? 'border-gray-700/60 hover:bg-gray-700/30' : 'border-gray-100 hover:bg-gray-50'}`}>
-                      <td className={`px-4 py-3 whitespace-nowrap ${darkMode ? 'text-gray-500' : 'text-gray-400'}`}>
-                        {(currentPage - 1) * pageSize + i + 1}
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <span className="text-xl flex-shrink-0">{getFileIcon(doc.fileType)}</span>
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-2">
-                              <p className={`font-medium truncate max-w-[220px] ${darkMode ? 'text-white' : 'text-gray-900'}`}>{doc.title}</p>
-                              {doc.gemOrderId && <Badge text={`GeM ID: ${doc.gemOrderId}`} color="#0ea5e9" />}
-                            </div>
-                            <p className={`text-xs ${darkMode ? 'text-gray-500' : 'text-gray-400'}`}>{doc.documentNumber}</p>
-                          </div>
-                        </div>
-                      </td>
-                      <td className={`px-4 py-3 whitespace-nowrap ${darkMode ? 'text-gray-300' : 'text-gray-700'}`}>{firm?.name || '--'}</td>
-                      <td className={`px-4 py-3 whitespace-nowrap ${darkMode ? 'text-gray-300' : 'text-gray-700'}`}>{doc.folderName || '--'}</td>
-                      <td className={`px-4 py-3 whitespace-nowrap ${darkMode ? 'text-gray-300' : 'text-gray-700'}`}>{category?.value || '--'}</td>
-                      <td className="px-4 py-3 whitespace-nowrap">{status && <Badge text={status.value} color="#6366f1" />}</td>
-                      <td className={`px-4 py-3 whitespace-nowrap ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>{formatFileSize(doc.fileSize)}</td>
-                      <td className={`px-4 py-3 whitespace-nowrap text-xs ${darkMode ? 'text-gray-500' : 'text-gray-400'}`}>{doc.uploadedBy} - {doc.uploadDate}</td>
-                      <td className="px-4 py-3">
-                        <div className="flex items-center justify-end gap-1">
-                          <button onClick={() => setViewDoc(doc)} className={`p-1.5 rounded-lg ${darkMode ? 'hover:bg-gray-700 text-gray-400' : 'hover:bg-gray-100 text-gray-500'}`}><Eye size={14} /></button>
-                          <button onClick={() => openEdit(doc)} className={`p-1.5 rounded-lg ${darkMode ? 'hover:bg-gray-700 text-blue-400' : 'hover:bg-blue-50 text-blue-500'}`}><Edit3 size={14} /></button>
-                          <button onClick={() => openMoveDoc(doc)} title="Move to folder" className={`p-1.5 rounded-lg ${darkMode ? 'hover:bg-gray-700 text-violet-400' : 'hover:bg-violet-50 text-violet-500'}`}><FolderInput size={14} /></button>
-                          <button onClick={() => handleDownload(doc)} className={`p-1.5 rounded-lg ${darkMode ? 'hover:bg-gray-700 text-green-400' : 'hover:bg-green-50 text-green-500'}`}><Download size={14} /></button>
-                          {doc.isArchived ? (
-                            <button onClick={async () => { try { await axios.patch(`/api/documents/${doc.id}/archive`, { isArchived: false }); dispatch({ type: 'RESTORE_DOCUMENT', payload: doc.id }); toast.success('Restored'); } catch { toast.error('Failed'); } }}
-                              className={`p-1.5 rounded-lg ${darkMode ? 'hover:bg-gray-700 text-amber-400' : 'hover:bg-amber-50 text-amber-500'}`}><RotateCcw size={14} /></button>
-                          ) : (
-                            <button onClick={async () => { try { await axios.patch(`/api/documents/${doc.id}/archive`, { isArchived: true }); dispatch({ type: 'ARCHIVE_DOCUMENT', payload: doc.id }); toast.success('Archived'); } catch { toast.error('Failed'); } }}
-                              className={`p-1.5 rounded-lg ${darkMode ? 'hover:bg-gray-700 text-gray-400' : 'hover:bg-gray-100 text-gray-500'}`}><Archive size={14} /></button>
-                          )}
-                          <button onClick={e => { e.stopPropagation(); setDocToDelete(doc); }} className={`p-1.5 rounded-lg ${darkMode ? 'hover:bg-gray-700 text-red-400' : 'hover:bg-red-50 text-red-500'}`}><Trash2 size={14} /></button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {/* Cards (opt-in) */}
-      {docViewMode === 'card' && (
+      {/* Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
         {paginated.map(doc => {
-          const firm         = firmById.get(doc.firmId);
-          const category     = categoryByCode.get(doc.categoryId);
-          const status       = statusByCode.get(doc.statusId);
+          const firm         = firms.find(f => f.id === doc.firmId);
+          const category     = categories.find(c => c.code === doc.categoryId);
+          const status       = statuses.find(s => s.code === doc.statusId);
           const docTags      = allTags.filter(t => doc.tags.includes(t.id));
           const tagColor     = docTags[0]?.color;
 
@@ -1035,6 +546,7 @@ export default function DocumentManagement() {
                     <div className="flex items-center gap-2">
                       <h4 className={`font-semibold text-sm truncate ${darkMode ? 'text-white' : 'text-gray-900'}`}>{doc.title}</h4>
                       {doc.gemOrderId && <Badge text={`GeM ID: ${doc.gemOrderId}`} color="#0ea5e9" />}
+                      <DriveBadge onDrive={doc.onDrive} />
                     </div>
                     <p className={`text-xs ${darkMode ? 'text-gray-500' : 'text-gray-400'}`}>{doc.documentNumber}</p>
                     {docTags.length > 0 && (
@@ -1050,9 +562,6 @@ export default function DocumentManagement() {
               </div>
               <div className="mt-3 space-y-1.5">
                 <p className={`text-xs ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}><span className="font-medium">Firm:</span> {firm?.name || '--'}</p>
-                {doc.folderName && (
-                  <p className={`text-xs ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}><span className="font-medium">Folder:</span> {doc.folderName}</p>
-                )}
                 <p className={`text-xs ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}><span className="font-medium">Category:</span> {category?.value || '--'}</p>
                 <p className={`text-xs ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}><span className="font-medium">Size:</span> {formatFileSize(doc.fileSize)} - v{doc.version}</p>
                 {doc.expiryDate && (
@@ -1066,26 +575,24 @@ export default function DocumentManagement() {
                 style={dividerStyle}
               >
                 <p className={`text-[11px] ${darkMode ? 'text-gray-500' : 'text-gray-400'}`}>{doc.uploadedBy} - {doc.uploadDate}</p>
-                <div className="flex items-center gap-1">
-                  <button onClick={() => setViewDoc(doc)} className={`p-1.5 rounded-lg ${darkMode ? 'hover:bg-gray-700 text-gray-400' : 'hover:bg-gray-100 text-gray-500'}`}><Eye size={14} /></button>
-                  <button onClick={() => openEdit(doc)} className={`p-1.5 rounded-lg ${darkMode ? 'hover:bg-gray-700 text-blue-400' : 'hover:bg-blue-50 text-blue-500'}`}><Edit3 size={14} /></button>
-                  <button onClick={() => openMoveDoc(doc)} title="Move to folder" className={`p-1.5 rounded-lg ${darkMode ? 'hover:bg-gray-700 text-violet-400' : 'hover:bg-violet-50 text-violet-500'}`}><FolderInput size={14} /></button>
-                  <button onClick={() => handleDownload(doc)} className={`p-1.5 rounded-lg ${darkMode ? 'hover:bg-gray-700 text-green-400' : 'hover:bg-green-50 text-green-500'}`}><Download size={14} /></button>
-                  {doc.isArchived ? (
+                <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition">
+                  {hasPerm(state, 'view') && <button onClick={() => setViewDoc(doc)} className={`p-1.5 rounded-lg ${darkMode ? 'hover:bg-gray-700 text-gray-400' : 'hover:bg-gray-100 text-gray-500'}`}><Eye size={14} /></button>}
+                  {hasPerm(state, 'edit') && <button onClick={() => openEdit(doc)} className={`p-1.5 rounded-lg ${darkMode ? 'hover:bg-gray-700 text-blue-400' : 'hover:bg-blue-50 text-blue-500'}`}><Edit3 size={14} /></button>}
+                  {hasPerm(state, 'download') && <button onClick={() => handleDownload(doc)} className={`p-1.5 rounded-lg ${darkMode ? 'hover:bg-gray-700 text-green-400' : 'hover:bg-green-50 text-green-500'}`}><Download size={14} /></button>}
+                  {hasPerm(state, 'archive') && (doc.isArchived ? (
                     <button onClick={async () => { try { await axios.patch(`/api/documents/${doc.id}/archive`, { isArchived: false }); dispatch({ type: 'RESTORE_DOCUMENT', payload: doc.id }); toast.success('Restored'); } catch { toast.error('Failed'); } }}
                       className={`p-1.5 rounded-lg ${darkMode ? 'hover:bg-gray-700 text-amber-400' : 'hover:bg-amber-50 text-amber-500'}`}><RotateCcw size={14} /></button>
                   ) : (
                     <button onClick={async () => { try { await axios.patch(`/api/documents/${doc.id}/archive`, { isArchived: true }); dispatch({ type: 'ARCHIVE_DOCUMENT', payload: doc.id }); toast.success('Archived'); } catch { toast.error('Failed'); } }}
                       className={`p-1.5 rounded-lg ${darkMode ? 'hover:bg-gray-700 text-gray-400' : 'hover:bg-gray-100 text-gray-500'}`}><Archive size={14} /></button>
-                  )}
-                  <button onClick={e => { e.stopPropagation(); setDocToDelete(doc); }} className={`p-1.5 rounded-lg ${darkMode ? 'hover:bg-gray-700 text-red-400' : 'hover:bg-red-50 text-red-500'}`}><Trash2 size={14} /></button>
+                  ))}
+                  {hasPerm(state, 'delete') && <button onClick={e => { e.stopPropagation(); setDocToDelete(doc); }} className={`p-1.5 rounded-lg ${darkMode ? 'hover:bg-gray-700 text-red-400' : 'hover:bg-red-50 text-red-500'}`}><Trash2 size={14} /></button>}
                 </div>
               </div>
             </div>
           );
         })}
       </div>
-      )}
 
       {filtered.length === 0 && (
         <div className={`${cardBg} rounded-2xl border p-12 text-center`}>
@@ -1220,7 +727,7 @@ export default function DocumentManagement() {
                 <p className={`text-sm font-medium ${darkMode ? 'text-gray-300' : 'text-gray-600'}`}>
                   Drag & drop file here, or click to browse
                 </p>
-                <p className={`text-xs mt-1 ${darkMode ? 'text-gray-500' : 'text-gray-400'}`}>PDF, Word, Excel, PowerPoint, Images, ZIP</p>
+                <p className={`text-xs mt-1 ${darkMode ? 'text-gray-500' : 'text-gray-400'}`}>PDF, Word, Excel, PowerPoint, Images, ZIP / RAR / 7Z - up to {MAX_UPLOAD_MB} MB</p>
                 {form.fileName && (
                   <div className={`mt-3 inline-flex items-center gap-2 px-3 py-1.5 rounded-lg ${darkMode ? 'bg-gray-700' : 'bg-gray-100'}`}>
                     <span className="text-sm">{getFileIcon(form.fileType)}</span>
@@ -1232,7 +739,7 @@ export default function DocumentManagement() {
                   </div>
                 )}
                 <input ref={fileInputRef} type="file" className="hidden" onChange={handleFileSelect}
-                  accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.jpg,.jpeg,.png,.zip,.rar" />
+                  accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.jpg,.jpeg,.png,.zip,.rar,.7z,.gz,.tar" />
               </div>
             )}
 
@@ -1261,22 +768,6 @@ export default function DocumentManagement() {
                 <input className={inp} value={form.title} onChange={e => setForm({ ...form, title: e.target.value })} placeholder="Enter document title" />
               </div>
               <div>
-                <label className={lbl}>
-                  Folder <span className={optBadge}>optional</span>
-                </label>
-                <select className={inp} value={form.folderName} onChange={e => setForm({ ...form, folderName: e.target.value })}>
-                  <option value="">No Folder</option>
-                  {folderOptions.map(f => (
-                    <option key={f.id} value={f.path}>{'    '.repeat(f.depth)}{f.name}{f.clientName ? ` (${f.clientName})` : ''}</option>
-                  ))}
-                </select>
-                {folders.length === 0 && (
-                  <p className={`text-[11px] mt-1 ${darkMode ? 'text-gray-500' : 'text-gray-400'}`}>
-                    No folders yet for this firm -- use "New Folder" on the Documents page to create one.
-                  </p>
-                )}
-              </div>
-              <div>
                 <label className={lbl}>Status</label>
                 <select className={inp} value={form.statusId} onChange={e => setForm({ ...form, statusId: e.target.value })}>
                   <option value="">Select Status</option>
@@ -1296,76 +787,6 @@ export default function DocumentManagement() {
                 <textarea className={`${inp} h-20 resize-none`} value={form.description} onChange={e => setForm({ ...form, description: e.target.value })} placeholder="Brief description of the document" />
               </div>
             </div>
-
-            {/* Client-folder extraction prompt -- only relevant when the chosen folder is
-                tagged to a specific client, a file has actually been attached, and it's a PDF
-                (the only format automatic extraction supports -- see /api/documents/extract).
-                "No" (or a non-PDF attachment) skips straight past this -- the document just
-                uploads normally, with no challan fields to fill in. */}
-            {(() => {
-              const isPdfAttached = !!form.fileObj && (form.fileType.includes('pdf') || form.fileName.toLowerCase().endsWith('.pdf'));
-              const showExtractPrompt = !!selectedFolderClientName && isPdfAttached && extractChoice === null;
-              const showChallanFields = !!selectedFolderClientName && extractChoice === true && !extracting;
-              return <>
-              {showExtractPrompt && (
-              <div className={`rounded-xl border p-4 ${darkMode ? 'border-blue-800 bg-blue-900/10' : 'border-blue-200 bg-blue-50'}`}>
-                <p className={`text-sm font-medium mb-3 ${darkMode ? 'text-blue-300' : 'text-blue-700'}`}>
-                  This folder is tagged to <span className="font-semibold">{selectedFolderClientName}</span>. Extract the date, challan number, client name, product name & quantity from this document?
-                </p>
-                <div className="flex gap-2">
-                  <button type="button" onClick={() => handleExtractChoice(true)}
-                    className="px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 transition">
-                    Yes, extract
-                  </button>
-                  <button type="button" onClick={() => handleExtractChoice(false)}
-                    className={`px-4 py-2 rounded-lg text-sm font-medium border transition ${darkMode ? 'border-gray-600 text-gray-300 hover:bg-gray-700' : 'border-gray-300 text-gray-600 hover:bg-gray-100'}`}>
-                    No, upload directly
-                  </button>
-                </div>
-              </div>
-            )}
-
-              {extracting && (
-              <div className={`flex items-center gap-2 text-sm p-3 rounded-xl ${darkMode ? 'bg-gray-700/50 text-gray-300' : 'bg-gray-100 text-gray-600'}`}>
-                <Loader2 size={16} className="animate-spin" /> Extracting data from the document...
-              </div>
-            )}
-
-              {showChallanFields && (
-              <div className={`rounded-xl border p-4 space-y-3 ${darkMode ? 'border-gray-700' : 'border-gray-200'}`}>
-                <p className={sec}>Challan Details -- extracted, review & edit before saving</p>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div>
-                    <label className={lbl}>Date</label>
-                    <input type="date" className={inp} value={form.extractedDate} onChange={e => setForm({ ...form, extractedDate: e.target.value })} />
-                  </div>
-                  <div>
-                    <label className={lbl}>Challan No.</label>
-                    <input className={inp} value={form.challanNumber} onChange={e => setForm({ ...form, challanNumber: e.target.value })} placeholder="e.g. CH-2026-0142" />
-                  </div>
-                  <div>
-                    <label className={lbl}>Client Name</label>
-                    <input className={inp} value={form.extractedClientName} onChange={e => setForm({ ...form, extractedClientName: e.target.value })} placeholder="e.g. ABC Traders" />
-                  </div>
-                  <div>
-                    <label className={lbl}>Product Name</label>
-                    <input className={inp} value={form.productName} onChange={e => setForm({ ...form, productName: e.target.value })} placeholder="e.g. Office Chairs" />
-                  </div>
-                  <div>
-                    <label className={lbl}>Quantity</label>
-                    <input className={inp} value={form.quantity} onChange={e => setForm({ ...form, quantity: e.target.value })} placeholder="e.g. 50 pcs" />
-                  </div>
-                  <div>
-                    <label className={lbl}>
-                      MRP <span className={optBadge}>manual</span>
-                    </label>
-                    <input type="number" className={inp} value={form.mrp} onChange={e => setForm({ ...form, mrp: e.target.value })} placeholder="Enter MRP" />
-                  </div>
-                </div>
-              </div>
-            )}
-              </>;
-            })()}
           </div>
         )}
 
@@ -1458,13 +879,13 @@ export default function DocumentManagement() {
           </div>
 
           <div className="flex gap-3">
-            <button onClick={closeModal} disabled={saving}
-              className={`px-4 py-2.5 rounded-xl text-sm font-medium transition disabled:opacity-40 disabled:cursor-not-allowed ${darkMode ? 'text-gray-400 hover:bg-gray-700' : 'text-gray-500 hover:bg-gray-100'}`}>
+            <button onClick={closeModal}
+              className={`px-4 py-2.5 rounded-xl text-sm font-medium transition ${darkMode ? 'text-gray-400 hover:bg-gray-700' : 'text-gray-500 hover:bg-gray-100'}`}>
               Cancel
             </button>
             {docStep > 1 && (
-              <button onClick={() => setDocStep(s => s - 1)} disabled={saving}
-                className={`px-4 py-2.5 rounded-xl text-sm font-medium border transition disabled:opacity-40 disabled:cursor-not-allowed ${darkMode ? 'border-gray-600 text-gray-300 hover:bg-gray-700' : 'border-gray-200 text-gray-600 hover:bg-gray-50'}`}>
+              <button onClick={() => setDocStep(s => s - 1)}
+                className={`px-4 py-2.5 rounded-xl text-sm font-medium border transition ${darkMode ? 'border-gray-600 text-gray-300 hover:bg-gray-700' : 'border-gray-200 text-gray-600 hover:bg-gray-50'}`}>
                 Back
               </button>
             )}
@@ -1474,11 +895,9 @@ export default function DocumentManagement() {
                 Next <ChevronRight size={16} />
               </button>
             ) : (
-              <button onClick={handleSave} disabled={saving}
-                className="flex items-center gap-2 px-5 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-xl text-sm font-semibold hover:shadow-lg transition disabled:opacity-60 disabled:cursor-not-allowed">
-                {saving
-                  ? <><Loader2 size={16} className="animate-spin" /> {editing ? 'Updating...' : 'Uploading...'}</>
-                  : <><Check size={16} /> {editing ? 'Update Document' : 'Upload Document'}</>}
+              <button onClick={handleSave}
+                className="flex items-center gap-2 px-5 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-xl text-sm font-semibold hover:shadow-lg transition">
+                <Check size={16} /> {editing ? 'Update Document' : 'Upload Document'}
               </button>
             )}
           </div>
@@ -1501,6 +920,7 @@ export default function DocumentManagement() {
                   <h3 className={`text-xl font-bold ${darkMode ? 'text-white' : 'text-gray-900'}`}>{viewDoc.title}</h3>
                   <div className="flex items-center gap-2 mt-1">
                     <span className="font-mono text-sm text-blue-500">{viewDoc.documentNumber}</span>
+                    <DriveBadge onDrive={viewDoc.onDrive} />
                     {status && <Badge text={status.value} color="#6366f1" />}
                     {viewDoc.isArchived && <Badge text="Archived" color="#6b7280" />}
                   </div>
@@ -1509,7 +929,6 @@ export default function DocumentManagement() {
               <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
                 {([
                   ['Firm', firm?.name],
-                  ...(viewDoc.folderName ? [['Folder', viewDoc.folderName]] : []),
                   ...(category?.value ? [['Category', category.value]] : []),
                   ...(dept?.value ? [['Department', dept.value]] : []),
                   ['File Name', viewDoc.fileName],
@@ -1520,12 +939,6 @@ export default function DocumentManagement() {
                   ['Uploaded By', viewDoc.uploadedBy],
                   ['Upload Date', viewDoc.uploadDate ? viewDoc.uploadDate.split('T')[0] : '--'],
                   ...(viewDoc.keywords ? [['Keywords', viewDoc.keywords]] : []),
-                  ...(viewDoc.challanNumber ? [['Challan No.', viewDoc.challanNumber]] : []),
-                  ...(viewDoc.extractedDate ? [['Challan Date', String(viewDoc.extractedDate).split('T')[0]]] : []),
-                  ...(viewDoc.extractedClientName ? [['Client Name', viewDoc.extractedClientName]] : []),
-                  ...(viewDoc.productName ? [['Product Name', viewDoc.productName]] : []),
-                  ...(viewDoc.quantity ? [['Quantity', viewDoc.quantity]] : []),
-                  ...(viewDoc.mrp != null ? [['MRP', String(viewDoc.mrp)]] : []),
                 ] as [string, string][]).map(([label, value]) => (
                   <div key={label}>
                     <p className={`text-xs font-medium uppercase tracking-wider ${darkMode ? 'text-gray-500' : 'text-gray-400'}`}>{label}</p>
@@ -1548,15 +961,15 @@ export default function DocumentManagement() {
                 </div>
               )}
               <div className="flex gap-3">
-                <button onClick={() => handlePreview(viewDoc)} className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium border ${darkMode ? 'border-gray-600 text-gray-300 hover:bg-gray-700' : 'border-gray-300 text-gray-700 hover:bg-gray-50'}`}>
+                {hasPerm(state, 'view') && <button onClick={() => handlePreview(viewDoc)} className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium border ${darkMode ? 'border-gray-600 text-gray-300 hover:bg-gray-700' : 'border-gray-300 text-gray-700 hover:bg-gray-50'}`}>
                   <Eye size={16} /> Preview
-                </button>
-                <button onClick={() => handleDownload(viewDoc)} className="flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-xl text-sm font-medium">
+                </button>}
+                {hasPerm(state, 'download') && <button onClick={() => handleDownload(viewDoc)} className="flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-xl text-sm font-medium">
                   <Download size={16} /> Download
-                </button>
-                <button onClick={() => { openEdit(viewDoc); setViewDoc(null); }} className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium border ${darkMode ? 'border-gray-600 text-gray-300 hover:bg-gray-700' : 'border-gray-300 text-gray-700 hover:bg-gray-50'}`}>
+                </button>}
+                {hasPerm(state, 'edit') && <button onClick={() => { openEdit(viewDoc); setViewDoc(null); }} className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium border ${darkMode ? 'border-gray-600 text-gray-300 hover:bg-gray-700' : 'border-gray-300 text-gray-700 hover:bg-gray-50'}`}>
                   <Edit3 size={16} /> Edit
-                </button>
+                </button>}
               </div>
             </div>
           );
@@ -1564,101 +977,6 @@ export default function DocumentManagement() {
       </Modal>
 
       {/*  Bulk Upload Modal  */}
-      {/* - New/Edit Folder Modal - */}
-      <Modal
-        isOpen={showFolderModal}
-        onClose={() => { if (!creatingFolder) { setShowFolderModal(false); setEditingFolderId(null); } }}
-        title={editingFolderId ? 'Edit Folder' : 'New Folder'}
-      >
-        <div className="space-y-4">
-          <div>
-            <label className={lbl}>Folder Name</label>
-            <input
-              className={inp}
-              value={newFolderName}
-              onChange={e => setNewFolderName(e.target.value)}
-              onKeyDown={e => e.key === 'Enter' && handleSaveFolder()}
-              placeholder="e.g. Renewal 2026"
-              autoFocus
-            />
-            <p className={`text-xs mt-1.5 ${darkMode ? 'text-gray-500' : 'text-gray-400'}`}>
-              {editingFolderId ? (
-                <>Renaming also updates the folder path on every document already filed in it (or its subfolders).</>
-              ) : currentFolderId !== null ? (
-                <>Will be created inside <span className="font-medium">{currentFolderPath}</span>. Once created, it'll be selectable when uploading a document.</>
-              ) : (
-                <>For {firms.find(f => f.id === selectedFirm)?.name || 'this firm'}, at the top level. Once created, it'll be selectable when uploading a document.</>
-              )}
-            </p>
-          </div>
-          <div>
-            <label className={lbl}>
-              Client <span className={optBadge}>optional</span>
-            </label>
-            <select className={inp} value={newFolderClient} onChange={e => setNewFolderClient(e.target.value)}>
-              <option value="">No specific client</option>
-              {clients.filter(c => c.isActive).map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-            </select>
-            <p className={`text-xs mt-1.5 ${darkMode ? 'text-gray-500' : 'text-gray-400'}`}>
-              Tags this folder (and, unless changed, any subfolder created inside it) as holding only that client's documents.
-            </p>
-          </div>
-          <div className="flex justify-end gap-3 pt-1">
-            <button
-              onClick={() => { setShowFolderModal(false); setEditingFolderId(null); }}
-              disabled={creatingFolder}
-              className={`px-4 py-2.5 rounded-xl text-sm font-medium disabled:opacity-40 ${darkMode ? 'text-gray-300 hover:bg-gray-700' : 'text-gray-600 hover:bg-gray-100'}`}
-            >
-              Cancel
-            </button>
-            <button
-              onClick={handleSaveFolder}
-              disabled={creatingFolder}
-              className="flex items-center gap-2 px-5 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-xl text-sm font-medium hover:shadow-lg transition disabled:opacity-50"
-            >
-              {creatingFolder ? <Loader2 size={15} className="animate-spin" /> : <FolderPlus size={15} />}
-              {creatingFolder ? (editingFolderId ? 'Saving...' : 'Creating...') : (editingFolderId ? 'Save Changes' : 'Create Folder')}
-            </button>
-          </div>
-        </div>
-      </Modal>
-
-      {/* - Move Document Modal - */}
-      <Modal isOpen={!!movingDoc} onClose={() => { if (!moving) setMovingDoc(null); }} title="Move Document">
-        <div className="space-y-4">
-          <p className={`text-sm ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>
-            Moving <span className={`font-medium ${darkMode ? 'text-white' : 'text-gray-900'}`}>{movingDoc?.title}</span>
-            {movingDoc?.folderName ? <> out of <span className={`font-medium ${darkMode ? 'text-white' : 'text-gray-900'}`}>{movingDoc.folderName}</span></> : null}
-          </p>
-          <div>
-            <label className={lbl}>Move to</label>
-            <select className={inp} value={moveTarget} onChange={e => setMoveTarget(e.target.value)}>
-              <option value="">No Folder</option>
-              {folderOptions.map(f => (
-                <option key={f.id} value={f.path}>{'    '.repeat(f.depth)}{f.name}{f.clientName ? ` (${f.clientName})` : ''}</option>
-              ))}
-            </select>
-          </div>
-          <div className="flex justify-end gap-3 pt-1">
-            <button
-              onClick={() => setMovingDoc(null)}
-              disabled={moving}
-              className={`px-4 py-2.5 rounded-xl text-sm font-medium disabled:opacity-40 ${darkMode ? 'text-gray-300 hover:bg-gray-700' : 'text-gray-600 hover:bg-gray-100'}`}
-            >
-              Cancel
-            </button>
-            <button
-              onClick={handleMoveDocument}
-              disabled={moving || moveTarget === (movingDoc?.folderName || '')}
-              className="flex items-center gap-2 px-5 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-xl text-sm font-medium hover:shadow-lg transition disabled:opacity-50"
-            >
-              {moving ? <Loader2 size={15} className="animate-spin" /> : <FolderInput size={15} />}
-              {moving ? 'Moving...' : 'Move'}
-            </button>
-          </div>
-        </div>
-      </Modal>
-
       <Modal isOpen={showBulkModal} onClose={() => { if (!bulkUploading) setShowBulkModal(false); }} title="Bulk Upload Documents" size="lg">
         <div className="space-y-5">
           {/* Firm info */}
@@ -1672,21 +990,6 @@ export default function DocumentManagement() {
             </div>
           </div>
 
-          {/* Folder (optional) */}
-          {bulkResults.length === 0 && (
-            <div>
-              <label className={lbl}>
-                Folder <span className={optBadge}>optional</span>
-              </label>
-              <select className={inp} value={bulkFolderName} onChange={e => setBulkFolderName(e.target.value)}>
-                <option value="">No Folder</option>
-                {folderOptions.map(f => (
-                  <option key={f.id} value={f.path}>{'    '.repeat(f.depth)}{f.name}{f.clientName ? ` (${f.clientName})` : ''}</option>
-                ))}
-              </select>
-            </div>
-          )}
-
           {/* File picker */}
           {bulkResults.length === 0 && (
             <div>
@@ -1695,7 +998,7 @@ export default function DocumentManagement() {
                 type="file"
                 multiple
                 className="hidden"
-                onChange={e => setBulkFiles(Array.from(e.target.files || []))}
+                onChange={async e => { const picked = Array.from(e.target.files || []); e.target.value = ''; const all = await expandZips(picked); setBulkFiles(all.filter(f => !tooBig(f))); }}
               />
               <button
                 onClick={() => bulkFileInputRef.current?.click()}
@@ -1706,7 +1009,7 @@ export default function DocumentManagement() {
               >
                 <Upload size={32} className="mx-auto mb-3 opacity-60" />
                 <p className="font-semibold text-sm">Select files (multiple)</p>
-                <p className="text-xs mt-1 opacity-60">Click to browse — PDF, DOCX, XLSX, and images are all supported</p>
+                <p className="text-xs mt-1 opacity-60">Click to browse — PDF, DOCX, XLSX, images and ZIP files (opened, every file becomes a document) are supported (up to {MAX_UPLOAD_MB} MB each)</p>
               </button>
               {bulkFiles.length > 0 && (
                 <div className="mt-3 space-y-1.5 max-h-40 overflow-y-auto pr-1">
@@ -1807,16 +1110,6 @@ export default function DocumentManagement() {
         }}
         title="Delete Document"
         message="Are you sure you want to delete this document? This cannot be undone."
-        isDanger
-      />
-
-      {/* Delete folder confirm */}
-      <ConfirmModal
-        isOpen={!!folderToDelete}
-        onClose={() => { if (!deletingFolder) setFolderToDelete(null); }}
-        onConfirm={handleDeleteFolder}
-        title="Delete Folder"
-        message={`Delete "${folderToDelete?.name}"? Only an empty folder (no documents, no subfolders) can be deleted -- move or delete its contents first if this fails.`}
         isDanger
       />
     </div>

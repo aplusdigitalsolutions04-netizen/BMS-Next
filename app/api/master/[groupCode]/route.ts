@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { query } from '@/lib/db'
+import { requireAdminOnly } from '@/lib/access'
 
 // GET /api/master/:code -- get a single master data entry by its code
 export async function GET(
@@ -11,8 +12,7 @@ export async function GET(
     const rows = await query<Record<string, unknown>>(`SELECT * FROM masterdata WHERE code = ?`, [code])
     if (rows.length === 0) return NextResponse.json({ error: 'Not found' }, { status: 404 })
     return NextResponse.json(rows[0])
-  } catch (e) {
-    console.error("API error:", e)
+  } catch {
     return NextResponse.json({ error: 'Failed to fetch master data entry' }, { status: 500 })
   }
 }
@@ -24,6 +24,8 @@ export async function POST(
 ) {
   try {
     const { groupCode } = await params
+    // Roles carry the permissions of every user in them -- only an Admin may create one.
+    if (groupCode === 'ROLES') { const denied = await requireAdminOnly(req); if (denied) return denied }
     const { value, code, metadata } = await req.json()
 
     const group = await query<Record<string, unknown>>(`SELECT code FROM mastergroup WHERE code = ?`, [groupCode])

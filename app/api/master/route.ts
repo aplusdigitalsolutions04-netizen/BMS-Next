@@ -19,8 +19,7 @@ export async function GET() {
     }))
 
     return NextResponse.json(result)
-  } catch (e) {
-    console.error("API error:", e)
+  } catch {
     return NextResponse.json({ error: 'Failed to fetch master data' }, { status: 500 })
   }
 }

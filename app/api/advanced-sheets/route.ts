@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { requirePerm } from '@/lib/access'
 import { query } from '@/lib/db'
 import crypto from 'crypto'
 
@@ -16,6 +17,8 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
+    const denied = await requirePerm(req, 'create')
+    if (denied) return denied
     const { name, createdBy } = await req.json()
     if (!name || !String(name).trim()) {
       return NextResponse.json({ error: 'name is required' }, { status: 400 })

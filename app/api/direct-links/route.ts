@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { requirePerm } from '@/lib/access'
 import { query } from '@/lib/db'
 
 export async function GET() {
@@ -15,6 +16,8 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
+    const denied = await requirePerm(req, 'create')
+    if (denied) return denied
     const body = await req.json()
     const {
       entryDate, productName, link, catalogId, itemCategoryCode,
@@ -28,7 +31,9 @@ export async function POST(req: NextRequest) {
     }
 
     const id = crypto.randomUUID()
-    // Catalog ID is intentionally not unique -- see sp_direct_link_create.
+    // sp_direct_link_create (see lib/sql/procedures.sql) rejects the insert if a non-deleted
+    // entry already has this Catalog ID (trimmed, case-insensitive) -- skipped entirely when
+    // no catalogId is given, since it's optional.
     await query(
       `CALL sp_direct_link_create(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [

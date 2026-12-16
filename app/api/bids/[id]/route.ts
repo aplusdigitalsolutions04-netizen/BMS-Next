@@ -1,3 +1,4 @@
+import { requirePerm } from '@/lib/access'
 import { NextRequest, NextResponse } from 'next/server'
 import { query, getBidStatusCodes } from '@/lib/db'
 
@@ -39,6 +40,22 @@ export async function PATCH(
       updates.push('uploadedBy = ?')
       values.push(body.uploadedBy ?? null)
     }
+    // Structured bid fields -- editable so the AI-derived values can be corrected, and so
+    // older bids (which have no firm) can be linked to one.
+    if (body.firmId !== undefined) { updates.push('firmId = ?'); values.push(body.firmId || null) }
+    if (body.department !== undefined) { updates.push('department = ?'); values.push(String(body.department || '').trim() || null) }
+    if (body.bidEndDate !== undefined) {
+      const d = body.bidEndDate ? new Date(body.bidEndDate) : null
+      if (d && isNaN(d.getTime())) return NextResponse.json({ error: 'Invalid bidEndDate' }, { status: 400 })
+      updates.push('bidEndDate = ?'); values.push(d)
+    }
+    for (const f of ['emdAmount', 'epbgAmount', 'bidValue'] as const) {
+      if (body[f] !== undefined) {
+        const n = body[f] === null || body[f] === '' ? null : Number(body[f])
+        if (n !== null && (!isFinite(n) || n < 0)) return NextResponse.json({ error: `Invalid ${f}` }, { status: 400 })
+        updates.push(`${f} = ?`); values.push(n)
+      }
+    }
     if (body.bidStatus !== undefined) {
       const allowedStatuses = await getBidStatusCodes()
       if (!allowedStatuses.includes(body.bidStatus)) {
@@ -62,10 +79,12 @@ export async function PATCH(
 }
 
 export async function DELETE(
-  _req: NextRequest,
+  req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const denied = await requirePerm(req, 'delete')
+    if (denied) return denied
     const { id } = await params
     await query(`UPDATE biddocument SET isDeleted = 1 WHERE id = ?`, [id])
     return NextResponse.json({ success: true })

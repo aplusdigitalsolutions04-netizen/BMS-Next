@@ -15,6 +15,7 @@ import toast from 'react-hot-toast';
 import ConfirmModal from '../UI/ConfirmModal';
 import SearchableSelect from '../UI/SearchableSelect';
 import { State, City } from 'country-state-city';
+import { hasPerm } from '../../utils/permissions';
 
 const indianStates = State.getStatesOfCountry('IN');
 
@@ -132,12 +133,8 @@ export default function FirmManagement() {
         return;
       }
       const firmTypeCode = selectedMasterData.code;
-      // Left blank, the server auto-generates the next code; typed in, it's the user's
-      // explicit choice and the server validates it's unique instead of silently swapping
-      // it for a generated one.
-      const firmCode = (formData as any).firmCode?.trim() || undefined;
       const payload = {
-        name: formData.name, firmCode, panNumber: formData.panNumber, gstNumber: formData.gstNumber,
+        name: formData.name, panNumber: formData.panNumber, gstNumber: formData.gstNumber,
         cinNumber: formData.cinNumber, gemSellerId: formData.gemSellerId, firmTypeCode,
         contactPerson: formData.contactPerson, email: formData.email, mobile: formData.mobile,
         website: formData.website, accountHolderName: formData.accountHolderName,
@@ -161,7 +158,9 @@ export default function FirmManagement() {
         logAudit({ userId: state.currentUser?.id || 'sys', userName: state.currentUser?.fullName || 'System', action: 'Update', module: 'Firms', details: `Updated firm '${mapped.name}'` }, dispatch);
         toast.success('Firm updated successfully');
       } else {
-        const res = await axios.post('/api/firms', payload);
+        const res = await axios.post('/api/firms', {
+          ...payload, firmCode: (formData as any).firmCode || generateFirmCode(activeFirms),
+        });
         const f = res.data;
         const mapped = { ...f, firmType: f.type?.value || formData.firmType, address: formData.address, city: formData.city, state: formData.state, pincode: formData.pincode };
         dispatch({ type: 'ADD_FIRM', payload: mapped });
@@ -172,8 +171,7 @@ export default function FirmManagement() {
       setFormData(emptyFirm);
     } catch (e) {
       console.error(e);
-      const msg = axios.isAxiosError(e) && e.response?.data?.error ? e.response.data.error : 'Failed to save firm';
-      toast.error(msg);
+      toast.error('Failed to save firm');
     }
   }
 
@@ -263,9 +261,9 @@ export default function FirmManagement() {
     { key: 'actions', label: 'Actions', sortable: false, render: (f: Firm) => (
       <div className="flex items-center gap-1">
         <button onClick={e => { e.stopPropagation(); setViewingFirm(f); }} className={`p-2 rounded-lg transition ${darkMode ? 'hover:bg-gray-700 text-gray-400' : 'hover:bg-gray-100 text-gray-500'}`} title="View"><Eye size={16} /></button>
-        <button onClick={e => { e.stopPropagation(); openEdit(f); }} className={`p-2 rounded-lg transition ${darkMode ? 'hover:bg-gray-700 text-blue-400' : 'hover:bg-blue-50 text-blue-500'}`} title="Edit"><Edit3 size={16} /></button>
+        {hasPerm(state, 'edit') && <button onClick={e => { e.stopPropagation(); openEdit(f); }} className={`p-2 rounded-lg transition ${darkMode ? 'hover:bg-gray-700 text-blue-400' : 'hover:bg-blue-50 text-blue-500'}`} title="Edit"><Edit3 size={16} /></button>}
         <button onClick={e => { e.stopPropagation(); handleToggleStatus(f.id); }} className={`p-2 rounded-lg transition ${darkMode ? 'hover:bg-gray-700' : 'hover:bg-gray-100'} ${f.isActive ? 'text-amber-500' : 'text-green-500'}`} title={f.isActive ? 'Deactivate' : 'Activate'}><Power size={16} /></button>
-        <button onClick={e => { e.stopPropagation(); setFirmToDelete(f.id); }} className={`p-2 rounded-lg transition ${darkMode ? 'hover:bg-gray-700 text-red-400' : 'hover:bg-red-50 text-red-500'}`} title="Delete"><Trash2 size={16} /></button>
+        {hasPerm(state, 'delete') && <button onClick={e => { e.stopPropagation(); setFirmToDelete(f.id); }} className={`p-2 rounded-lg transition ${darkMode ? 'hover:bg-gray-700 text-red-400' : 'hover:bg-red-50 text-red-500'}`} title="Delete"><Trash2 size={16} /></button>}
       </div>
     )},
   ];
@@ -280,9 +278,9 @@ export default function FirmManagement() {
           <h2 className={`text-2xl font-bold ${darkMode ? 'text-white' : 'text-gray-900'}`}>Firm Management</h2>
           <p className={`text-sm ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>Manage all registered firms - {activeFirms.length} firms total</p>
         </div>
-        <button onClick={openAdd} className="flex items-center gap-2 px-5 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-xl text-sm font-medium hover:shadow-lg hover:shadow-blue-500/25 transition">
+        {hasPerm(state, 'create') && <button onClick={openAdd} className="flex items-center gap-2 px-5 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-xl text-sm font-medium hover:shadow-lg hover:shadow-blue-500/25 transition">
           <Plus size={18} /> Add New Firm
-        </button>
+        </button>}
       </div>
 
       {/* Search & Filters */}
@@ -320,15 +318,6 @@ export default function FirmManagement() {
               <div className="md:col-span-2">
                 <label className={lbl}>Firm Name <span className="text-red-500">*</span></label>
                 <input className={inp} value={formData.name || ''} onChange={e => setFormData({ ...formData, name: e.target.value })} placeholder="Enter full firm name" autoFocus />
-              </div>
-              <div>
-                <label className={lbl}>Firm Code</label>
-                <input
-                  className={`${inp} font-mono`}
-                  value={(formData as any).firmCode || ''}
-                  onChange={e => setFormData({ ...formData, firmCode: e.target.value.toUpperCase() } as any)}
-                  placeholder="e.g. FRM-005"
-                />
               </div>
               <div>
                 <label className={lbl}>Firm Type</label>

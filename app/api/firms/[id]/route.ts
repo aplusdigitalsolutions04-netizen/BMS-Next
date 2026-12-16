@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { requirePerm } from '@/lib/access'
 import { query } from '@/lib/db'
 import { dispatchNotification } from '@/lib/email'
 
@@ -7,6 +8,8 @@ export async function PUT(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const denied = await requirePerm(req, 'edit')
+    if (denied) return denied
     const { id } = await params
     const body = await req.json()
     const {
@@ -14,18 +17,6 @@ export async function PUT(
       contactPerson, email, mobile, website, accountHolderName, accountNumber, ifscCode, bankName,
       address, city, state, pincode, uploadedBy,
     } = body
-
-    const requestedFirmCode = typeof body.firmCode === 'string' ? body.firmCode.trim() : ''
-    if (requestedFirmCode) {
-      const conflict = await query<{ id: string }>(
-        `SELECT id FROM firm WHERE firmCode = ? AND id != ? AND isDeleted = 0`,
-        [requestedFirmCode, id]
-      )
-      if (conflict.length > 0) {
-        return NextResponse.json({ error: 'This firm code is already in use by another firm' }, { status: 409 })
-      }
-      await query(`UPDATE firm SET firmCode = ? WHERE id = ?`, [requestedFirmCode, id])
-    }
 
     await query(
       `UPDATE firm SET name=?, panNumber=?, gstNumber=?, cinNumber=?, gemSellerId=?, firmTypeCode=?, contactPerson=?, email=?, mobile=?, website=?, accountHolderName=?, accountNumber=?, ifscCode=?, bankName=? WHERE id=?`,
@@ -62,12 +53,7 @@ export async function PUT(
     dispatchNotification('Firm Updated', `Details for firm '${name}' have been updated.`, uploadedBy)
 
     return NextResponse.json(firm)
-  } catch (e) {
-    const err = e as { code?: string; sqlMessage?: string; message?: string }
-    console.error('[PUT /api/firms/[id]] failed:', err.code, err.sqlMessage || err.message)
-    if (err.code === 'ER_DUP_ENTRY') {
-      return NextResponse.json({ error: 'This firm code is already in use by another firm' }, { status: 409 })
-    }
+  } catch {
     return NextResponse.json({ error: 'Failed to update firm' }, { status: 500 })
   }
 }
@@ -77,6 +63,8 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const denied = await requirePerm(req, 'delete')
+    if (denied) return denied
     const { id } = await params
     const body = await req.json().catch(() => ({}))
     const [firmRow] = await query<Record<string, unknown>>(`SELECT name FROM firm WHERE id = ?`, [id])
@@ -90,8 +78,7 @@ export async function DELETE(
     dispatchNotification('Firm Removed', `Firm '${firmName}' has been successfully removed.`, body.uploadedBy)
 
     return NextResponse.json({ success: true })
-  } catch (e) {
-    console.error("API error:", e)
+  } catch {
     return NextResponse.json({ error: 'Failed to delete firm' }, { status: 500 })
   }
 }

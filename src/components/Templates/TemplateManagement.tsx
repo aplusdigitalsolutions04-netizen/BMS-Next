@@ -14,6 +14,7 @@ import {
   FileCode2, Building2, ChevronDown, ChevronUp,
   X, Upload, ImageIcon, Trash, FileText, Info,
 } from 'lucide-react';
+import { hasPerm } from '../../utils/permissions';
 
 marked.use({ gfm: true, breaks: false });
 
@@ -162,10 +163,10 @@ export default function TemplateManagement() {
             {filtered.length} template{filtered.length !== 1 ? 's' : ''} -- Company header + bid analysis content
           </p>
         </div>
-        <button onClick={openAdd}
+        {hasPerm(state, 'create') && <button onClick={openAdd}
           className="flex items-center gap-2 px-5 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-xl text-sm font-medium hover:shadow-lg transition">
           <Plus size={18} /> New Template
-        </button>
+        </button>}
       </div>
 
       {/* Info banner */}
@@ -281,10 +282,10 @@ export default function TemplateManagement() {
                         {isCopied ? 'Copied!' : 'Copy'}
                       </button>
                     )}
-                    <button onClick={() => openEdit(t)}
+                    {hasPerm(state, 'edit') && <button onClick={() => openEdit(t)}
                       className={`p-1.5 rounded-lg transition ${darkMode ? 'hover:bg-gray-700 text-blue-400' : 'hover:bg-blue-50 text-blue-500'}`}>
                       <Edit3 size={15} />
-                    </button>
+                    </button>}
                     <button onClick={() => setDeleteTarget(t)}
                       className={`p-1.5 rounded-lg transition ${darkMode ? 'hover:bg-gray-700 text-red-400' : 'hover:bg-red-50 text-red-500'}`}>
                       <Trash2 size={15} />

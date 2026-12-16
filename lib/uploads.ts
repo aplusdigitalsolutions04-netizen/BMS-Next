@@ -1,7 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import { query } from './db'
-import { uploadFileToDrive, deleteDriveFile, downloadDriveFile, updateDriveFileContent, findOrCreateFolder, moveDriveFile, renameFolderByName } from './googleDrive'
+import { uploadFileToDrive, deleteDriveFile, downloadDriveFile, updateDriveFileContent, findOrCreateFolder } from './googleDrive'
 
 // Kept only so pre-migration files that are still sitting on local disk keep working (the
 // serving route below falls back to this dir before checking Drive). New uploads never write
@@ -28,18 +28,8 @@ function sanitizeFilename(name: string): string {
 
 // Drive folder names can't contain "/" and shouldn't have leading/trailing whitespace -- a
 // firm named "A/B Traders" would otherwise silently create a nested "A" > "B Traders" pair.
-// Only used for names that are never meant to carry path structure (e.g. a firm's own name);
-// see splitFolderPath below for names that legitimately use "/" as a path separator.
 function sanitizeFolderName(name: string): string {
   return String(name || '').replace(/[\\/]/g, '-').trim()
-}
-
-// A document folder can nest inside another one -- its full location is stored (and passed
-// around as `subFolder`) as a single "/"-separated path, e.g. "Compliance/2024/Renewals".
-// Splits that into its individual segment names so each level can be created/found as its own
-// nested Drive folder.
-function splitFolderPath(path: string): string[] {
-  return path.split('/').map((seg) => seg.trim()).filter(Boolean)
 }
 
 // Drive subfolder each doc type is filed under, keyed by the `folder` option callers pass to
@@ -56,30 +46,14 @@ const DRIVE_FOLDERS: Record<string, string> = {
 // until later (a vendor responds to it), so there's no firm to nest it under at upload time.
 const FIRM_SCOPED_FOLDERS = new Set(['document', 'generatedDoc', 'template'])
 
-export async function resolveParentFolderId(
-  folder?: string, companyName?: string | null, subFolder?: string | null
-): Promise<string | undefined> {
+async function resolveParentFolderId(folder?: string, companyName?: string | null): Promise<string | undefined> {
   const folderName = folder && DRIVE_FOLDERS[folder]
   if (!folderName) return undefined
-
-  let parentId: string
   if (companyName && folder && FIRM_SCOPED_FOLDERS.has(folder)) {
     const firmFolderId = await findOrCreateFolder(sanitizeFolderName(companyName))
-    parentId = await findOrCreateFolder(folderName, firmFolderId)
-  } else {
-    parentId = await findOrCreateFolder(folderName)
+    return findOrCreateFolder(folderName, firmFolderId)
   }
-
-  // User-named sub-folder (e.g. "Documents" -> "Renewal 2026" -> "Q1") -- optional, and can be
-  // nested arbitrarily deep (a "/"-separated path), so documents without one keep landing
-  // directly in the doc-type folder while a nested one walks/creates each level in turn.
-  if (subFolder && subFolder.trim()) {
-    for (const segment of splitFolderPath(subFolder)) {
-      parentId = await findOrCreateFolder(sanitizeFolderName(segment), parentId)
-    }
-  }
-
-  return parentId
+  return findOrCreateFolder(folderName)
 }
 
 // Same filename convention the old disk-storage version used -- every caller stores this
@@ -91,65 +65,56 @@ export async function resolveParentFolderId(
 export async function saveUploadedFile(
   file: File,
   fieldName: string,
-  options: { folder?: string; companyName?: string | null; subFolder?: string | null } = {}
-): Promise<{ fileName: string; filePath: string; fileSize: number; fileType: string }> {
+  options: { folder?: string; companyName?: string | null } = {}
+): Promise<{ fileName: string; filePath: string; fileSize: number; fileType: string; onDrive: boolean; driveError: string | null }> {
   const unique = `${Date.now()}-${Math.round(Math.random() * 1e9)}`
   const safe = sanitizeFilename(file.name)
   const ext = path.extname(safe)
   const saveName = fieldName ? `${fieldName}-${unique}${ext}` : `${unique}-${safe}`
 
   const buffer = Buffer.from(await file.arrayBuffer())
-  await saveBufferAsUpload(buffer, saveName, file.type, options.folder, options.companyName, options.subFolder)
+  const stored = await saveBufferAsUpload(buffer, saveName, file.type, options.folder, options.companyName)
 
   return {
     fileName: file.name,
     filePath: `/uploads/${saveName}`,
     fileSize: file.size,
     fileType: file.type,
+    onDrive: stored.onDrive,
+    driveError: stored.driveError,
   }
 }
 
 // Uploads a raw buffer to Drive under an already-decided filename and records it in
 // `drive_files`. Used by saveUploadedFile above, and by callers that build a file
 // server-side (e.g. a generated document's HTML) rather than receiving it from formData.
-export async function saveBufferAsUpload(buffer: Buffer, filename: string, mimetype?: string, folder?: string, companyName?: string | null, subFolder?: string | null) {
-  const parentFolderId = await resolveParentFolderId(folder, companyName, subFolder)
-  const driveFile = await uploadFileToDrive(buffer, filename, mimetype, parentFolderId)
-  await query(
-    'INSERT INTO drive_files (filename, driveFileId, mimetype, size) VALUES (?, ?, ?, ?)',
-    [filename, driveFile.id, mimetype || null, buffer.length]
-  )
-  return { filename, size: buffer.length, mimetype }
-}
-
-// Moves a previously-uploaded file's Drive location to match a new folder/sub-folder --
-// used when a document is moved between folders in the app, so the actual Drive file follows
-// along instead of the DB record and the real file silently drifting apart. No-ops quietly if
-// the filename was never actually uploaded (a document with no file attached).
-export async function moveUploadedFileFolder(
-  filename: string | null | undefined, folder: string, companyName: string | null, subFolder: string | null
-) {
-  if (!filename) return
-  const safeName = path.basename(filename)
-  const rows = await query<{ driveFileId: string }>('SELECT driveFileId FROM drive_files WHERE filename = ?', [safeName])
-  if (!rows.length) return
-  const parentFolderId = await resolveParentFolderId(folder, companyName, subFolder)
-  if (!parentFolderId) return
-  await moveDriveFile(rows[0].driveFileId, parentFolderId)
-}
-
-// Renames a document folder's matching Drive folder in place (same Drive folder id, so
-// everything already filed inside stays put) -- used when a document folder is renamed in the
-// app, so the Drive side doesn't silently drift into a same-named-but-different folder the
-// next time something is uploaded there. `parentPath` is the renamed folder's own parent path
-// (e.g. "Compliance" for a folder "2024" nested inside it), or null/'' for a top-level folder.
-export async function renameUploadedFolder(
-  companyName: string | null, parentPath: string | null, oldName: string, newName: string
-) {
-  if (oldName === newName) return
-  const parentFolderId = await resolveParentFolderId('document', companyName, parentPath)
-  if (!parentFolderId) return
-  await renameFolderByName(parentFolderId, sanitizeFolderName(oldName), sanitizeFolderName(newName))
+//
+// If Google Drive is not set up, not connected, or fails (token expired, no internet, quota...) the upload is NOT
+// lost: the file is kept on this server's disk (uploads/) and the result says `onDrive: false` with the reason, so
+// the caller can warn the user. A file that is on disk but has no row in `drive_files` is "not on Drive"; the
+// "Migrate Existing Files" button in Settings > Google Drive moves such files to Drive later.
+export async function saveBufferAsUpload(buffer: Buffer, filename: string, mimetype?: string, folder?: string, companyName?: string | null) {
+  let driveError: string | null = null
+  if (!process.env.GOOGLE_DRIVE_FOLDER_ID) {
+    driveError = 'Google Drive is not set up on this server.'
+  } else {
+    try {
+      const parentFolderId = await resolveParentFolderId(folder, companyName)
+      const driveFile = await uploadFileToDrive(buffer, filename, mimetype, parentFolderId)
+      await query(
+        'INSERT INTO drive_files (id, filename, driveFileId, mimetype, size) VALUES (?, ?, ?, ?, ?)',
+        [crypto.randomUUID(), filename, driveFile.id, mimetype || null, buffer.length]
+      )
+      return { filename, size: buffer.length, mimetype, onDrive: true, driveError: null as string | null }
+    } catch (err) {
+      driveError = (err as Error).message || 'Google Drive upload failed.'
+      console.error('[uploads] Google Drive upload failed, saving on local disk instead:', driveError)
+    }
+  }
+  // The /uploads route serves files from local disk first, so preview and download keep working.
+  ensureUploadsDir()
+  await fs.promises.writeFile(path.join(UPLOADS_DIR, path.basename(filename)), buffer)
+  return { filename, size: buffer.length, mimetype, onDrive: false, driveError }
 }
 
 // Overwrites a previously-uploaded file's content in place (same filename, same Drive file
@@ -158,6 +123,12 @@ export async function updateUploadedFileContent(filename: string, buffer: Buffer
   const safeName = path.basename(filename)
   const rows = await query<{ driveFileId: string }>('SELECT driveFileId FROM drive_files WHERE filename = ?', [safeName])
   if (!rows.length) {
+    // Not on Drive: it lives on local disk -- overwrite it there.
+    const local = path.join(UPLOADS_DIR, safeName)
+    if (local.startsWith(UPLOADS_DIR) && fs.existsSync(local)) {
+      await fs.promises.writeFile(local, buffer)
+      return
+    }
     throw new Error(`No uploaded file found for "${safeName}"`)
   }
   await updateDriveFileContent(rows[0].driveFileId, buffer, mimetype)
@@ -260,7 +231,8 @@ export async function migrateLocalFilesToDrive() {
     if (!filename || alreadyDoneSet.has(filename)) { skipped++; continue }
     try {
       const buffer = await fs.promises.readFile(path.join(UPLOADS_DIR, filename))
-      await saveBufferAsUpload(buffer, filename, guessMimeType(filename), folder, firmName)
+      const stored = await saveBufferAsUpload(buffer, filename, guessMimeType(filename), folder, firmName)
+      if (!stored.onDrive) throw new Error(stored.driveError || 'Google Drive upload failed')   // still only on local disk
       alreadyDoneSet.add(filename)
       migrated++
     } catch (err) {

@@ -30,18 +30,6 @@ export async function POST(req: NextRequest) {
       if (valid) {
         const hashed = await bcrypt.hash(password, 10)
         await query(`UPDATE user SET password = ? WHERE id = ?`, [hashed, user.id])
-        // One-time migration path for accounts created before bcrypt was enforced -- log it
-        // so a plaintext credential still sitting in an old DB backup is a visible, auditable
-        // event rather than a silent, untracked upgrade.
-        query(
-          `INSERT INTO auditlog (id, userId, userName, action, module, details, ipAddress, dateTime) VALUES (?, ?, ?, ?, ?, ?, ?, NOW())`,
-          [
-            crypto.randomUUID(), user.id as string, user.fullName as string,
-            'LEGACY_PASSWORD_UPGRADED', 'Auth',
-            'Account logged in with a legacy plaintext password; it has now been hashed.',
-            req.headers.get('x-forwarded-for') || 'Unknown',
-          ]
-        ).catch((err) => console.error('Failed to log legacy password upgrade:', err))
       }
     }
 
@@ -72,6 +60,7 @@ export async function POST(req: NextRequest) {
       role: user.role_code ? { code: user.role_code, value: user.role_value, groupCode: user.role_groupCode } : null,
       globalAccess: (user.globalAccess as number) !== 0,
       firmAccess: user.firmAccess ?? null,
+      customPermissions: user.customPermissions ?? null,
       token,
     })
   } catch (error) {

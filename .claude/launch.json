@@ -2,8 +2,29 @@
   "version": "0.0.1",
   "configurations": [
     {
-      "name": "bms-dev",
-      "url": "http://localhost:3000"
+      "name": "bid-project",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "run",
+        "dev"
+      ],
+      "port": 3000,
+      "autoPort": true
+    },
+    {
+      "name": "bid-project-test",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "node_modules/next/dist/bin/next",
+        "dev",
+        "-p",
+        "3100"
+      ],
+      "port": 3100,
+      "autoPort": false,
+      "env": {
+        "NEXT_DIST_DIR": ".next-test"
+      }
     }
   ]
 }

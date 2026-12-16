@@ -1,11 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getShipment, fetchLabelPdf } from '@/lib/indiaPostBooking'
-import { failure, requireCourier } from '@/lib/courierApi'
+import { failure } from '@/lib/courierApi'
 
 // GET -> address label PDF for a booked shipment
-export async function GET(req: NextRequest, { params }: { params: Promise<{ barcode: string }> }) {
-  const auth = await requireCourier(req)
-  if (auth instanceof NextResponse) return auth
+export async function GET(_req: NextRequest, { params }: { params: Promise<{ barcode: string }> }) {
   const { barcode } = await params
   const shipment = await getShipment(barcode)
   if (!shipment) return NextResponse.json({ error: 'Shipment not found' }, { status: 404 })

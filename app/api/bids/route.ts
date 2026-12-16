@@ -1,10 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { query, getBidStatusCodes, withTransaction } from '@/lib/db'
+import { query, getBidStatusCodes } from '@/lib/db'
+import { deriveBidFields } from '@/lib/bidFields'
+import { requirePerm } from '@/lib/access'
 
 export async function GET() {
   try {
     const bids = await query<Record<string, unknown>>(
-      `SELECT id, gemOrderId, title, fileName, filePath, uploadedBy, offeredProduct, categoryCode, buyerTerms, bidStatus, extractedSummary, createdOn
+      `SELECT id, gemOrderId, title, fileName, filePath, uploadedBy, offeredProduct, categoryCode, buyerTerms, bidStatus, extractedSummary, createdOn,
+              firmId, bidEndDate, emdAmount, epbgAmount, bidValue, department, isCompleted, completedOn, completedBy,
+              (SELECT COUNT(*) FROM drive_files df WHERE df.filename = SUBSTRING_INDEX(biddocument.filePath, '/', -1)) AS pdfOnDrive
        FROM biddocument WHERE isDeleted = 0 ORDER BY createdOn DESC LIMIT 500`
     )
 
@@ -28,6 +32,7 @@ export async function GET() {
 
     const result = bids.map(b => ({
       ...b,
+      pdfOnDrive: b.filePath ? Number(b.pdfOnDrive) > 0 : null,   // false = the bid PDF is only on this server
       parameters: paramsByBid[b.id as string] || [],
     }))
 
@@ -40,7 +45,8 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
-    const { title, gemOrderId, fileName, filePath, uploadedBy, extractedSummary, parameters, offeredProduct, categoryCode, buyerTerms, bidStatus } =
+    const denied = await requirePerm(req, 'create', 'tab:bids', 'tab:saved-bids'); if (denied) return denied
+    const { title, gemOrderId, fileName, filePath, uploadedBy, extractedSummary, parameters, offeredProduct, categoryCode, buyerTerms, bidStatus, firmId } =
       await req.json()
 
     if (!fileName || !extractedSummary) {
@@ -60,29 +66,26 @@ export async function POST(req: NextRequest) {
     const bidId = crypto.randomUUID()
     const bidTitle = title || fileName.replace(/\.pdf$/i, '')
 
-    // Bid + its parameters are inserted atomically -- previously each parameter was inserted
-    // one row at a time with no transaction, so a crash or error partway through the loop left
-    // a bid row with only some of its parameters saved and nothing rolled back.
-    await withTransaction(async (exec) => {
-      await exec(
-        `INSERT INTO biddocument (id, gemOrderId, title, fileName, filePath, uploadedBy, extractedSummary, offeredProduct, categoryCode, buyerTerms, bidStatus, createdOn)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
-        [bidId, gemOrderId || null, bidTitle, fileName, filePath || '', uploadedBy || null, extractedSummary, offeredProduct || null, categoryCode || null, buyerTerms || null, bidStatus || null]
-      )
+    // Deadline / EMD / EPBG / value / department come out of the AI parameters, so the user
+    // never has to type them again.
+    const derived = deriveBidFields(Array.isArray(parameters) ? parameters : [])
 
-      if (parameters && Array.isArray(parameters) && parameters.length > 0) {
-        const rows = parameters as { name: string; value: string | null }[]
-        // Single multi-row INSERT instead of one round trip per parameter.
-        const placeholders = rows.map(() => '(?, ?, ?, NOW(), ?)').join(', ')
-        const values = rows.flatMap((p) => [
-          gemOrderId || '', String(p.name), p.value ? String(p.value) : null, bidId,
-        ])
-        await exec(
-          `INSERT INTO bid_parameters (gem_id, parameter_name, parameter_value, created_date, bidDocumentId) VALUES ${placeholders}`,
-          values
+    await query(
+      `INSERT INTO biddocument (id, gemOrderId, title, fileName, filePath, uploadedBy, extractedSummary, offeredProduct, categoryCode, buyerTerms, bidStatus, firmId, bidEndDate, emdAmount, epbgAmount, bidValue, department, createdOn)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
+      [bidId, gemOrderId || null, bidTitle, fileName, filePath || '', uploadedBy || null, extractedSummary, offeredProduct || null, categoryCode || null, buyerTerms || null, bidStatus || null,
+       firmId || null, derived.bidEndDate, derived.emdAmount, derived.epbgAmount, derived.bidValue, derived.department]
+    )
+
+    if (parameters && Array.isArray(parameters)) {
+      for (const p of parameters as { name: string; value: string | null }[]) {
+        await query(
+          `INSERT INTO bid_parameters (id, gem_id, parameter_name, parameter_value, created_date, bidDocumentId) VALUES (?, ?, ?, ?, NOW(), ?)`,
+          // gem_id is NOT NULL in the schema -- fall back to '' (not null) when no GEM Order ID was provided
+          [crypto.randomUUID(), gemOrderId || '', String(p.name), p.value ? String(p.value) : null, bidId]
         )
       }
-    })
+    }
 
     const [bid] = await query<Record<string, unknown>>(`SELECT * FROM biddocument WHERE id = ?`, [bidId])
     return NextResponse.json({ success: true, bid }, { status: 201 })

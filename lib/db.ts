@@ -19,15 +19,6 @@ function parseDbUrl(url: string) {
 // module-level variable isn't the only thing keeping it alive.
 const globalForDb = global as unknown as { __mysqlPool?: mysql.Pool }
 
-// Set once startup migrations (ensureTables/ensureColumns/ensureProcedures/ensureSeedData)
-// are kicked off near the bottom of this module. query()/withTransaction() await it before
-// running so a request landing on a fresh process can't race the ALTER/CREATE statements
-// still in flight -- see the longer comment near where this promise is created.
-const globalForInit = global as unknown as { __dbInitPromise?: Promise<void> }
-async function waitForInit() {
-  if (globalForInit.__dbInitPromise) await globalForInit.__dbInitPromise.catch(() => {})
-}
-
 // Deferred until first actual query (not evaluated at module load) -- Next.js's build-time
 // "collecting page data" step imports every API route module just to inspect it, which would
 // otherwise crash the whole build the moment DATABASE_URL is missing from the deployment
@@ -60,7 +51,6 @@ function getPool(): mysql.Pool {
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function query<T = unknown>(sql: string, params?: any[]): Promise<T[]> {
-  await waitForInit()
   try {
     const [rows] = await getPool().execute(sql, params)
     return rows as T[]
@@ -80,7 +70,6 @@ export async function withTransaction<T>(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   fn: (exec: (sql: string, params?: any[]) => Promise<void>) => Promise<T>
 ): Promise<T> {
-  await waitForInit()
   const connection = await getPool().getConnection()
   try {
     await connection.beginTransaction()
@@ -189,12 +178,58 @@ async function ensureTables() {
     // and builds /uploads/<filename> URLs from) to the Google Drive file that actually holds
     // the bytes -- see lib/uploads.ts and lib/googleDrive.ts.
     `CREATE TABLE IF NOT EXISTS \`drive_files\` (
-      id INT AUTO_INCREMENT PRIMARY KEY,
+      id VARCHAR(36) PRIMARY KEY,
       filename VARCHAR(255) NOT NULL UNIQUE,
       driveFileId VARCHAR(255) NOT NULL,
       mimetype VARCHAR(255),
       size BIGINT,
       createdOn DATETIME DEFAULT CURRENT_TIMESTAMP
+    )`,
+    // Discussion thread inside a saved bid. mentions = JSON [{id,name}] of the people tagged.
+    // Weekly reports built by the automation job (or "Generate now"): the numbers behind the charts, as JSON
+    `CREATE TABLE IF NOT EXISTS \`weekly_report\` (
+      id VARCHAR(36) PRIMARY KEY,
+      periodFrom DATE NOT NULL,
+      periodTo DATE NOT NULL,
+      createdOn DATETIME DEFAULT CURRENT_TIMESTAMP,
+      createdBy VARCHAR(255) NULL,
+      emailed TINYINT(1) NOT NULL DEFAULT 0,
+      data LONGTEXT NOT NULL,
+      INDEX idx_created (createdOn)
+    )`,
+    // When each user last opened a bid's chat (drives the unread badge)
+    `CREATE TABLE IF NOT EXISTS \`bid_chat_read\` (
+      userId VARCHAR(255) NOT NULL,
+      bidId VARCHAR(255) NOT NULL,
+      lastReadOn DATETIME NOT NULL,
+      PRIMARY KEY (userId, bidId)
+    )`,
+    // A bid's team, in working order. One member is 'active' (the current assignee), earlier ones 'done', the rest 'waiting'.
+    `CREATE TABLE IF NOT EXISTS \`bid_team\` (
+      id VARCHAR(36) PRIMARY KEY,
+      bidId VARCHAR(255) NOT NULL,
+      userId VARCHAR(255) NOT NULL,
+      userName VARCHAR(255) NOT NULL,
+      position INT NOT NULL DEFAULT 0,
+      status VARCHAR(10) NOT NULL DEFAULT 'waiting',
+      startedOn DATETIME NULL,
+      doneOn DATETIME NULL,
+      note TEXT NULL,
+      UNIQUE KEY uq_bid_user (bidId, userId),
+      INDEX idx_bid (bidId)
+    )`,
+    `CREATE TABLE IF NOT EXISTS \`bid_message\` (
+      id VARCHAR(36) PRIMARY KEY,
+      bidId VARCHAR(255) NOT NULL,
+      senderId VARCHAR(255) NOT NULL,
+      senderName VARCHAR(255) NOT NULL,
+      message TEXT NOT NULL,
+      mentions TEXT,
+      isPinned TINYINT(1) NOT NULL DEFAULT 0,
+      pinnedBy VARCHAR(255) NULL,
+      isDeleted TINYINT(1) NOT NULL DEFAULT 0,
+      createdOn DATETIME DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_bid (bidId, createdOn)
     )`,
     // Stores the one admin Google account's OAuth refresh token that authorizes every
     // Drive upload/download -- see lib/googleDrive.ts.
@@ -202,19 +237,6 @@ async function ensureTables() {
       id INT PRIMARY KEY,
       refreshToken TEXT NOT NULL,
       updatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-    )`,
-    // A firm's documents can be organized into folders -- created explicitly (via
-    // /api/document-folders) before any document is uploaded into them, so they show up as
-    // selectable even when empty. `folderName` on documentmeta stores the plain name (not
-    // this id) since that's also the Drive subfolder name -- see lib/uploads.ts.
-    `CREATE TABLE IF NOT EXISTS \`document_folder\` (
-      id VARCHAR(255) PRIMARY KEY,
-      firmId VARCHAR(255) NOT NULL,
-      name VARCHAR(255) NOT NULL,
-      createdBy VARCHAR(255),
-      isDeleted TINYINT(1) DEFAULT 0,
-      createdOn DATETIME DEFAULT CURRENT_TIMESTAMP,
-      INDEX idx_firm (firmId)
     )`
   ];
 
@@ -233,6 +255,12 @@ async function ensureColumns() {
     // Previous fixes
     'ALTER TABLE `user` ADD COLUMN isDeleted TINYINT(1) DEFAULT 0',
     'ALTER TABLE `notification` ADD COLUMN isDeleted TINYINT(1) DEFAULT 0',
+    // NULL = shown to everyone (existing behaviour); a user id = only that person sees it (e.g. a bid-chat tag)
+    'ALTER TABLE `notification` ADD COLUMN userId VARCHAR(255) NULL',
+    // Bid chat: which document a message is about, and what is wrong with it
+    'ALTER TABLE `bid_message` ADD COLUMN documentId VARCHAR(255) NULL',
+    'ALTER TABLE `bid_message` ADD COLUMN documentTitle VARCHAR(500) NULL',
+    'ALTER TABLE `bid_message` ADD COLUMN issueType VARCHAR(30) NULL',
     'ALTER TABLE `template` ADD COLUMN isDeleted TINYINT(1) DEFAULT 0',
     // Master data fixes
     'ALTER TABLE `masterdata` ADD COLUMN isDeleted TINYINT(1) DEFAULT 0',
@@ -249,11 +277,28 @@ async function ensureColumns() {
     'ALTER TABLE `biddocument` ADD COLUMN bidStatus VARCHAR(50) DEFAULT NULL',
     // Column already existed with an old default ("PENDING") on running databases -- drop it.
     'ALTER TABLE `biddocument` MODIFY COLUMN bidStatus VARCHAR(50) DEFAULT NULL',
+    // bid completion (Bid Status page)
+    'ALTER TABLE `biddocument` ADD COLUMN isCompleted TINYINT(1) NOT NULL DEFAULT 0',
+    'ALTER TABLE `biddocument` ADD COLUMN completedOn DATETIME NULL',
+    'ALTER TABLE `biddocument` ADD COLUMN completedBy VARCHAR(128) NULL',
+    // a bid can be assigned to several users (names joined with ", ")
+    'ALTER TABLE `biddocument` MODIFY COLUMN uploadedBy VARCHAR(1000) DEFAULT NULL',
     // Persist the regex-cleaned "Buyer Added Bid Specific Terms & Conditions" text (footer/disclaimer/page-number stripped)
     // so document generation from the Saved Bids tab uses the same clean source as generating right after analysis.
     'ALTER TABLE `biddocument` ADD COLUMN buyerTerms TEXT',
+    // Structured bid fields -- previously only free-text AI parameters, which made deadline
+    // reminders, firm-wise reports and EMD/value totals impossible. Filled automatically from
+    // the AI parameters on save (lib/bidFields.ts) and editable afterwards.
+    'ALTER TABLE `biddocument` ADD COLUMN firmId VARCHAR(255) NULL',
+    'ALTER TABLE `biddocument` ADD COLUMN bidEndDate DATETIME NULL',
+    'ALTER TABLE `biddocument` ADD COLUMN emdAmount DECIMAL(15,2) NULL',
+    'ALTER TABLE `biddocument` ADD COLUMN epbgAmount DECIMAL(15,2) NULL',
+    'ALTER TABLE `biddocument` ADD COLUMN bidValue DECIMAL(15,2) NULL',
+    'ALTER TABLE `biddocument` ADD COLUMN department VARCHAR(255) NULL',
     // Document & DocumentMeta fixes
     'ALTER TABLE `document` ADD COLUMN bidDocumentId VARCHAR(255)',
+    // Copies of one uploaded file placed in several bids share this id ("Shared in N bids")
+    'ALTER TABLE `document` ADD COLUMN shareGroup VARCHAR(36) NULL',
     // Documents uploaded against a bid (via Bid Documents tab) have no firmId -- make it nullable
     'ALTER TABLE `document` MODIFY COLUMN firmId VARCHAR(255) NULL',
     'ALTER TABLE `documentmeta` ADD COLUMN approvalStatus VARCHAR(50) DEFAULT "PENDING"',
@@ -263,11 +308,6 @@ async function ensureColumns() {
     // Tracks whether the "removing in 1 hour" reminder has already been sent for a pending
     // bid-linked document, so the approval-check cron doesn't email the same reminder twice.
     'ALTER TABLE `documentmeta` ADD COLUMN approvalReminderSent TINYINT(1) DEFAULT 0',
-    // Optional free-text folder a document is filed under within its firm -- lets a user
-    // organize a firm's documents (and the matching Drive subfolder) without needing a
-    // separate folders table; any existing value typed for that firm becomes a reusable
-    // suggestion in the upload form.
-    'ALTER TABLE `documentmeta` ADD COLUMN folderName VARCHAR(255)',
     // Direct Link step-2 fields (carting/order status)
     'ALTER TABLE `direct_link` ADD COLUMN cartingStatus TINYINT(1) DEFAULT 0',
     'ALTER TABLE `direct_link` ADD COLUMN cartingDate DATE',
@@ -281,50 +321,6 @@ async function ensureColumns() {
     // JSON array of LOCATION masterdata codes, so one entry can be tagged for many places.
     'ALTER TABLE `direct_link` ADD COLUMN taggedLocations TEXT',
     'ALTER TABLE `direct_link` ADD COLUMN catalogId VARCHAR(255)',
-    // Indexes on columns that are filtered/joined/sorted on every list request -- without
-    // these, MySQL falls back to a full table scan that gets slower as each table grows
-    // (documents/firms/audit log are re-fetched in full on every 30s poll).
-    'ALTER TABLE `document` ADD INDEX idx_document_firm_deleted (firmId, isDeleted)',
-    'ALTER TABLE `document` ADD INDEX idx_document_expiry (expiryDate)',
-    'ALTER TABLE `documentmeta` ADD INDEX idx_documentmeta_category (categoryCode)',
-    'ALTER TABLE `documentmeta` ADD INDEX idx_documentmeta_department (departmentCode)',
-    'ALTER TABLE `documentmeta` ADD INDEX idx_documentmeta_status (statusCode)',
-    'ALTER TABLE `documentmeta` ADD INDEX idx_documentmeta_approval (approvalStatus)',
-    'ALTER TABLE `user` ADD INDEX idx_user_deleted_active (isDeleted, isActive)',
-    'ALTER TABLE `user` ADD INDEX idx_user_role (roleCode)',
-    'ALTER TABLE `auditlog` ADD INDEX idx_auditlog_datetime (dateTime)',
-    'ALTER TABLE `auditlog` ADD INDEX idx_auditlog_user (userId)',
-    'ALTER TABLE `firm` ADD INDEX idx_firm_deleted (isDeleted)',
-    'ALTER TABLE `masterdata` ADD INDEX idx_masterdata_group_deleted (groupCode, isDeleted)',
-    'ALTER TABLE `bid_parameters` ADD INDEX idx_bidparam_biddoc (bidDocumentId)',
-    'ALTER TABLE `notification` ADD INDEX idx_notification_deleted_created (isDeleted, createdOn)',
-    // Notifications are a single shared feed (broadcast to everyone), but "mark read" /
-    // "clear" need to be per-viewer -- otherwise one user reading or clearing a notification
-    // hides it for every other user too. These track, per notification, which user ids have
-    // read/dismissed it, on top of the existing global isRead/isDeleted (which stay as an
-    // admin-only "remove for everyone" action).
-    'ALTER TABLE `notification` ADD COLUMN readBy JSON NULL',
-    'ALTER TABLE `notification` ADD COLUMN deletedBy JSON NULL',
-    // Lets a document_folder nest inside another one (folder-in-a-folder) -- NULL means a
-    // top-level folder for the firm. See app/api/document-folders/route.ts.
-    'ALTER TABLE `document_folder` ADD COLUMN parentFolderId VARCHAR(255) NULL',
-    'ALTER TABLE `document_folder` ADD INDEX idx_document_folder_parent (parentFolderId)',
-    // Tags a folder as belonging to one CLIENT masterdata entry (the same client list used by
-    // Direct Link), so a folder can be organized as "this client's documents only" -- purely
-    // an organizational label, shown on the folder tile; it doesn't restrict which documents
-    // can be filed inside it.
-    'ALTER TABLE `document_folder` ADD COLUMN clientCode VARCHAR(255) NULL',
-    'ALTER TABLE `document_folder` ADD INDEX idx_document_folder_client (clientCode)',
-    // Optional AI-extracted (or manually typed) challan-style fields for a document uploaded
-    // into a client-tagged folder -- see app/api/documents/extract/route.ts. mrp is always
-    // typed by hand (never extracted), the rest can be pre-filled from the uploaded PDF and
-    // edited before saving.
-    'ALTER TABLE `documentmeta` ADD COLUMN extractedDate DATE NULL',
-    'ALTER TABLE `documentmeta` ADD COLUMN challanNumber VARCHAR(255) NULL',
-    'ALTER TABLE `documentmeta` ADD COLUMN extractedClientName VARCHAR(255) NULL',
-    'ALTER TABLE `documentmeta` ADD COLUMN productName VARCHAR(255) NULL',
-    'ALTER TABLE `documentmeta` ADD COLUMN quantity VARCHAR(100) NULL',
-    'ALTER TABLE `documentmeta` ADD COLUMN mrp DECIMAL(12,2) NULL',
   ];
 
   for (const query of alters) {
@@ -332,7 +328,7 @@ async function ensureColumns() {
       await getPool().execute(query);
       console.log(`Successfully executed: ${query}`);
     } catch (e: any) {
-      if (e.code !== 'ER_DUP_FIELDNAME' && e.code !== 'ER_DUP_KEYNAME') {
+      if (e.code !== 'ER_DUP_FIELDNAME') {
         console.error(`Error executing auto-generate query (${query}):`, e.message);
       }
     }
@@ -434,9 +430,9 @@ async function ensureProcedures() {
     END
   `);
 
-  // Direct Link entries -- a Catalog ID can legitimately repeat across multiple entries (the
-  // same catalog listing linked for different clients/locations/offers), so it's intentionally
-  // NOT unique here.
+  // Direct Link entries -- `catalogId` (the GeM catalog ID) is the real-world identifier for
+  // a product listing when present, so two active entries sharing one is a genuine duplicate
+  // data-entry mistake, not a coincidence. Only checked when a catalogId is actually given.
   await getPool().query(`DROP PROCEDURE IF EXISTS sp_direct_link_create`);
   await getPool().query(`
     CREATE PROCEDURE sp_direct_link_create(
@@ -451,10 +447,23 @@ async function ensureProcedures() {
     BEGIN
       DECLARE v_productName VARCHAR(255);
       DECLARE v_catalogId VARCHAR(255);
+      DECLARE v_existingId VARCHAR(255);
       SET v_productName = TRIM(p_productName);
       SET v_catalogId = TRIM(p_catalogId);
       IF v_productName = '' THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Product name cannot be blank';
+      END IF;
+      IF v_catalogId IS NOT NULL AND v_catalogId <> '' THEN
+        -- COLLATE utf8mb4_general_ci pins the comparison collation explicitly (see the
+        -- matching comment in sp_advanced_sheet_create above).
+        SELECT id INTO v_existingId
+        FROM direct_link
+        WHERE isDeleted = 0
+          AND LOWER(TRIM(catalogId)) COLLATE utf8mb4_general_ci = LOWER(v_catalogId) COLLATE utf8mb4_general_ci
+        LIMIT 1;
+        IF v_existingId IS NOT NULL THEN
+          SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'An entry with this Catalog ID already exists';
+        END IF;
       END IF;
       INSERT INTO direct_link
         (id, entryDate, productName, link, catalogId, itemCategoryCode, maxAvailableQty, minConsigneeQty,
@@ -470,6 +479,20 @@ async function ensureProcedures() {
 
 // Seed the master-data groups used by Direct Link (item category + client), so the
 // generic /api/master/[groupCode] endpoints work for them out of the box.
+// One time: the new "Bid Discussion" tab is switched on for every role that already has Saved Bids, so existing
+// teams get it without an Admin ticking it role by role. Never repeated, so an Admin can still switch it off later.
+async function grantBidDiscussionTabOnce() {
+  await getPool().execute(`CREATE TABLE IF NOT EXISTS app_setting (k VARCHAR(80) NOT NULL PRIMARY KEY, v TEXT NULL, updatedAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`)
+  const [done] = await getPool().execute(`SELECT v FROM app_setting WHERE k = 'migrated_bid_discussion_tab'`)
+  if ((done as unknown[]).length) return
+  await getPool().execute(
+    `UPDATE masterdata SET metadata = JSON_ARRAY_APPEND(metadata, '$', 'tab:bid-discussion')
+     WHERE groupCode = 'ROLES' AND isDeleted = 0 AND JSON_VALID(metadata)
+       AND JSON_CONTAINS(metadata, '"tab:saved-bids"') AND NOT JSON_CONTAINS(metadata, '"tab:bid-discussion"')`
+  )
+  await getPool().execute(`INSERT INTO app_setting (k, v) VALUES ('migrated_bid_discussion_tab', '1')`)
+}
+
 async function ensureSeedData() {
   const groups: [string, string, string][] = [
     ['ITEM_CATEGORY', 'ITEM CATEGORY', 'Categories for Direct Link product entries'],
@@ -522,6 +545,18 @@ async function ensureSeedData() {
   }
 }
 
+// Turns a table's numeric auto-increment `id` into a GUID (VARCHAR(36)): the column type is changed and every
+// existing row gets its own new GUID. Does nothing when the table is missing or already uses text ids, so it is safe
+// to call on every start. New rows must be given an id by the code that inserts them (crypto.randomUUID()).
+export async function migrateIdToGuid(table: string): Promise<void> {
+  const cols = await query<{ DATA_TYPE: string }>(
+    `SELECT DATA_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = 'id'`, [table])
+  if (!cols.length || /char/i.test(cols[0].DATA_TYPE)) return
+  await query(`ALTER TABLE \`${table}\` MODIFY \`id\` VARCHAR(36) NOT NULL`)
+  const r: any = await query(`UPDATE \`${table}\` SET id = UUID()`)
+  console.log(`[db init] ${table}: ids converted to GUIDs (${r?.affectedRows ?? 0} rows)`)
+}
+
 // Fetch the allowed bid status codes from masterdata (BID_STATUS group) so the
 // valid set lives in the database rather than being hardcoded in route handlers.
 export async function getBidStatusCodes(): Promise<string[]> {
@@ -543,8 +578,22 @@ export async function getBidStatusCodes(): Promise<string[]> {
 // (this one transitively included) without the runtime environment variables set yet.
 // Running it unconditionally would call getPool() immediately at import time and crash
 // the whole build the instant DATABASE_URL is missing.
+const globalForInit = global as unknown as { __dbInitPromise?: Promise<void> }
 if (process.env.DATABASE_URL) {
-  globalForInit.__dbInitPromise ??= ensureTables().then(() => ensureColumns()).then(() => ensureProcedures()).then(() => ensureSeedData())
+  // ensureProcedures is DROP + CREATE, so two processes booting at once (build workers, multiple
+// app instances) can collide with "already exists" -- the other process has just created it,
+// which is the desired end state, so that failure must not abort the rest of the chain.
+globalForInit.__dbInitPromise ??= ensureTables()
+    .then(() => ensureColumns())
+    .then(async () => { for (const t of ['bid_parameters', 'drive_files']) await migrateIdToGuid(t).catch((e) => console.error(`[db init] GUID migration of ${t} failed:`, e?.message || e)) })
+    .then(() => ensureProcedures().catch((err) => console.error('[db init] procedures step skipped:', err?.message || err)))
+    .then(() => ensureSeedData())
+    .then(() => grantBidDiscussionTabOnce().catch((err) => console.error('[db init] bid-discussion grant skipped:', err?.message || err)))
+    .then(async () => {
+      const { backfillBidFields } = await import('./bidFields')
+      const n = await backfillBidFields()
+      if (n > 0) console.log(`[db init] backfilled structured fields on ${n} existing bid(s)`)
+    })
   globalForInit.__dbInitPromise.catch((err) => console.error('[db init] startup migration failed:', err))
 }
 

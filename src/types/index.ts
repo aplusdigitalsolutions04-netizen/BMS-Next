@@ -98,25 +98,16 @@ export interface FirmDocument {
   fileSize: number;
   fileType: string;
   filePath?: string;
+  onDrive?: boolean | null;   // false = the file is only on this server, not in Google Drive
   uploadedBy: string;
   uploadDate: string;
   version: number;
-  folderName?: string | null;
   isArchived: boolean;
   isDeleted: boolean;
   approvalStatus?: 'PENDING' | 'APPROVED' | 'REJECTED';
   approvedBy?: string | null;
   approvedOn?: string | null;
   approvalNote?: string | null;
-  // Optional challan-style fields, only used for documents filed in a client-tagged folder --
-  // see app/api/documents/extract/route.ts. mrp is always typed by hand, the rest can be
-  // AI-extracted from an uploaded PDF and edited before saving.
-  extractedDate?: string | null;
-  challanNumber?: string | null;
-  extractedClientName?: string | null;
-  productName?: string | null;
-  quantity?: string | null;
-  mrp?: number | null;
   createdBy: string;
   createdOn: string;
   updatedBy: string;
@@ -147,6 +138,7 @@ export interface User {
   avatar: string;
   globalAccess?: boolean;
   firmAccess?: string | null;
+  customPermissions?: string | null;  // JSON array of permissions; null = use role defaults
 }
 
 export interface Role {
@@ -158,7 +150,6 @@ export interface Role {
 
 export type Permission =
   | 'create' | 'edit' | 'delete' | 'view' | 'download' | 'upload' | 'approve' | 'archive'
-  | 'show:assign-column' | 'bid:edit-parameters'
   | `tab:${string}`;
 
 export interface AuditLog {
@@ -234,4 +225,4 @@ export interface BidTemplate {
   firm?: { id: string; name: string; firmCode: string } | null;
 }
 
-export type ViewMode = 'dashboard' | 'firms' | 'documents' | 'categories' | 'departments' | 'tags' | 'statuses' | 'firm-types' | 'bid-categories' | 'item-categories' | 'clients' | 'users' | 'roles' | 'audit' | 'reports' | 'search' | 'settings' | 'expiry' | 'notifications' | 'profile' | 'bids' | 'saved-bids' | 'bid-docs' | 'templates' | 'approvals' | 'sheets' | 'direct-link' | 'google-drive' | 'courier' | 'courier-settings';
+export type ViewMode = 'dashboard' | 'firms' | 'documents' | 'categories' | 'departments' | 'tags' | 'statuses' | 'firm-types' | 'bid-categories' | 'item-categories' | 'clients' | 'users' | 'roles' | 'audit' | 'reports' | 'search' | 'settings' | 'expiry' | 'notifications' | 'profile' | 'bids' | 'saved-bids' | 'bid-docs' | 'templates' | 'approvals' | 'sheets' | 'direct-link' | 'google-drive' | 'courier' | 'courier-settings' | 'preferences' | 'pricing-sheet' | 'landing-sheet' | 'bid-status' | 'bid-discussion' | 'reason-master' | 'letter-settings';

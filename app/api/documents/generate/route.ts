@@ -1,8 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { checkBidLock, checkDocumentBidLock } from '@/lib/uploadLock'
 import path from 'path'
 import { query } from '@/lib/db'
 import { saveUploadedFile, saveBufferAsUpload, readUploadedFileBuffer } from '@/lib/uploads'
 import { marked } from 'marked'
+import { getLetterSettings, pickField } from '@/lib/letterSettings'
+import { toLines } from '@/lib/letterFormat'
 
 // Same PDF-footer-junk filter used at extraction time (app/api/bids/analyze) -- kept here too
 // as a safety net in case a disclaimer line slips through manual edits or the AI formatting
@@ -19,6 +22,8 @@ function isFooterNoiseLine(line: string): boolean {
 }
 
 function stripDisclaimerLines(text: string): string {
+  const dm = text.match(/(?:^|\n)[^\n]*\/\s*Disclaimer\s*(?=\n|$)/i) || text.match(/(?:^|\n)[^\n]*Disclaimer\s*\n\s*The\s+Additional\s+Terms/i)
+  if (dm && dm.index !== undefined) text = text.slice(0, dm.index)
   const lineFiltered = text
     .split('\n')
     .filter((line) => !isFooterNoiseLine(line.trim()))
@@ -30,6 +35,10 @@ function stripDisclaimerLines(text: string): string {
   // in a generated document, however termsContent got here (a fresh analysis' buyerTerms
   // is already cut there, but manually typed/pasted content bypasses that entirely).
   const endMarkers = [
+    // The bilingual "Disclaimer" heading that GeM prints once right after the buyer-added clauses ends the section.
+    // (A per-page footer disclaimer reads "Disclaimer: ...", so it does not match these.)
+    /(?:^|\n)[^\n]*\/\s*Disclaimer\s*(?=\n|$)/i,
+    /(?:^|\n)[^\n]*Disclaimer\s*\n\s*The\s+Additional\s+Terms/i,
     /This Bid is governed by the General Terms and Conditions/i,
     /In terms of GeM GTC/i,
     /Additional\s+Terms\s+(?:and|&)\s+Conditions/i,
@@ -54,8 +63,7 @@ async function imgToDataUrl(filePath: string): Promise<string> {
       ext === 'gif'  ? 'image/gif'  :
       ext === 'webp' ? 'image/webp' : 'image/jpeg'
     return `data:${mime};base64,${buf.toString('base64')}`
-  } catch (e) {
-    console.error("API error:", e)
+  } catch {
     return ''
   }
 }
@@ -75,6 +83,7 @@ export async function POST(req: NextRequest) {
     const buyerAddress   = formData.get('buyerAddress') as string | null
     const headerImage    = formData.get('headerImage') as File | null
     const bidDocumentId  = formData.get('bidDocumentId') as string | null
+    { const locked = await checkBidLock(req, bidDocumentId); if (locked) return locked }
 
     if (!firmId || !title) {
       return NextResponse.json({ error: 'firmId and title are required.' }, { status: 400 })
@@ -119,10 +128,18 @@ export async function POST(req: NextRequest) {
       day: '2-digit', month: 'long', year: 'numeric',
     })
 
-    const contactPerson = (firm?.contactPerson as string) || ''
-
-    const toName = (buyerName    || '').trim()
-    const toAddr = (buyerAddress || '').trim()
+    // Fields the admin fixed in Letter Settings are used as typed; the others come from the bid / firm.
+    const L = await getLetterSettings()
+    const contactPerson = pickField(L.signatory, (firm?.contactPerson as string) || '')
+    // "To," block: one line per part (a fixed text keeps the admin's own line breaks).
+    const lines = (f: typeof L.toName, v: string, commas = false) => (f.mode === 'bid' ? toLines(v, commas) : v.split('\n').map(s => s.trim()).filter(Boolean)).join('\n')
+    const toName = lines(L.toName, pickField(L.toName, buyerName || ''))
+    const toAddr = lines(L.toAddress, pickField(L.toAddress, buyerAddress || ''), true)
+    const closingText = L.closing.value.trim()
+    const forLineText = L.forLine.value.replace(/\{firm\}/gi, firmName).trim()
+    const designationText = L.designation.value.trim()
+    const stampText = L.stampText.value.trim()
+    const authText = L.authText.value.trim()
 
     let parsedContent = stripDisclaimerLines(termsContent || '')
     if (parsedContent) {
@@ -175,7 +192,6 @@ export async function POST(req: NextRequest) {
   .pg-hdr{
     width:100%;
     background:#fff;
-    border-bottom:2px solid #1e3a8a;
     flex-shrink:0;
     line-height:0;
     overflow:hidden;
@@ -191,9 +207,9 @@ export async function POST(req: NextRequest) {
   /* Page footer */
   .pg-ftr{
     flex-shrink:0;
-    padding:7px 38px;
-    border-top:1px solid #e5e7eb;
-    background:#f9fafb;
+    height:16px;
+    padding:0 38px;
+    background:#fff;
     display:flex;
     justify-content:space-between;
     align-items:center;
@@ -268,7 +284,7 @@ export async function POST(req: NextRequest) {
 
   ${toName || toAddr ? `<div class="to-block">
     <div class="to-lbl">To,</div>
-    ${toName ? `<div class="to-name">${esc(toName)}</div>` : ''}
+    ${toName ? `<div class="to-name">${esc(toName).replace(/\n/g, '<br>')}</div>` : ''}
     ${toAddr ? `<div class="to-addr">${esc(toAddr).replace(/\n/g, '<br>')}</div>` : ''}
   </div>` : ''}
 
@@ -279,15 +295,15 @@ export async function POST(req: NextRequest) {
   <div class="tc-wrap">${parsedContent}</div>
 
   <div class="sig-block">
-    <div class="sig-thanks">Thanks</div>
+    ${closingText ? `<div class="sig-thanks">${esc(closingText)}</div>` : ''}
     ${contactPerson ? `<div class="sig-name">${esc(contactPerson)}</div>` : ''}
     <div class="sig-firm">${esc(firmName)}</div>
     <div class="sig-auth">
-      <div class="for-line">For ${esc(firmName)}</div>
+      ${forLineText ? `<div class="for-line">${esc(forLineText)}</div>` : ''}
       <div class="sig-line"></div>
-      <div class="prop">Proprietor</div>
-      <div class="stamp">(Sign &amp; Stamp)</div>
-      <div class="auth">Authorized Signatory</div>
+      ${designationText ? `<div class="prop">${esc(designationText)}</div>` : ''}
+      ${stampText ? `<div class="stamp">${esc(stampText)}</div>` : ''}
+      ${authText ? `<div class="auth">${esc(authText)}</div>` : ''}
     </div>
   </div>
 
@@ -321,13 +337,13 @@ export async function POST(req: NextRequest) {
 
     var ftr = document.createElement('div');
     ftr.className = 'pg-ftr';
-    ftr.innerHTML = '<span>' + ftrL + '</span><span>' + ftrR + '</span>';
+    ftr.innerHTML = '';
     pg.appendChild(ftr);
 
     var hH = hdr.offsetHeight;
     var fH = ftr.offsetHeight;
     /* scrollHeight of pg-bd already includes its own padding */
-    var maxScroll = A4H - hH - fH;
+    var maxScroll = A4H - hH - fH - 14;   /* small safety gap so the last line is never clipped */
 
     return { body: bd, max: maxScroll };
   }
@@ -339,7 +355,7 @@ export async function POST(req: NextRequest) {
     function makeTcWrapBlock(el) {
       var wrapper = document.createElement('div');
       wrapper.className = 'tc-wrap';
-      wrapper.style.cssText = 'margin:0;padding:0';
+      wrapper.style.cssText = 'margin:0;padding:0;display:flow-root';
       wrapper.appendChild(el.cloneNode(true));
       return wrapper;
     }
@@ -402,6 +418,8 @@ export async function POST(req: NextRequest) {
     var heights = allBlocks.map(function (b) {
       srcEl.appendChild(b);
       var h = b.getBoundingClientRect().height;
+      var cs = window.getComputedStyle(b);
+      h += (parseFloat(cs.marginTop) || 0) + (parseFloat(cs.marginBottom) || 0);
       srcEl.removeChild(b);
       return h;
     });
@@ -440,7 +458,7 @@ export async function POST(req: NextRequest) {
 
     const uniqueFilename = `generated_${Date.now()}.html`
     const htmlBuffer = Buffer.from(fullHtml, 'utf8')
-    await saveBufferAsUpload(htmlBuffer, uniqueFilename, 'text/html', 'generatedDoc', (firm?.name as string) || null)
+    const storedDoc = await saveBufferAsUpload(htmlBuffer, uniqueFilename, 'text/html', 'generatedDoc', (firm?.name as string) || null)
 
     const fileSize = htmlBuffer.byteLength
     const filePath = `/uploads/${uniqueFilename}`
@@ -497,7 +515,7 @@ export async function POST(req: NextRequest) {
       } : null,
     }
 
-    return NextResponse.json(document, { status: 201 })
+    return NextResponse.json({ ...document, driveWarning: storedDoc.onDrive ? null : (storedDoc.driveError || 'Not saved to Google Drive.') }, { status: 201 })
   } catch (error) {
     console.error('Document generation error:', error)
     return NextResponse.json({ error: 'Failed to generate document' }, { status: 500 })

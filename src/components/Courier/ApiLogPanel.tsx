@@ -8,7 +8,7 @@ import { useApp } from '../../store/AppContext'
 import ConfirmModal from '../UI/ConfirmModal'
 import { errMsg, fmtDateTime } from './courierUi'
 
-interface Call { id: number; calledAt: string; api: string; method: string; url: string; status: number | null; ok: number; ms: number | null }
+interface Call { id: string; calledAt: string; api: string; method: string; url: string; status: number | null; ok: number; ms: number | null }
 interface Step { step: string; ok: boolean; detail: string }
 
 // Every call to the India Post API is recorded. From here an Admin can run all APIs once on the UAT server and download

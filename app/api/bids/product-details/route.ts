@@ -45,8 +45,7 @@ RULES:
     let result
     try {
       result = JSON.parse(completion.choices[0].message.content || '{}')
-    } catch (e) {
-      console.error("API error:", e)
+    } catch {
       return NextResponse.json({ error: 'AI response could not be parsed' }, { status: 500 })
     }
 

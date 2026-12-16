@@ -138,6 +138,37 @@ export function extractTermsAndConditions(summary: string, parameters: { name: s
   return '';
 }
 
+export function formatMoney(v: number | string | null | undefined): string {
+  if (v === null || v === undefined || v === '') return '--';
+  const n = Number(v);
+  return isFinite(n) ? `₹${n.toLocaleString('en-IN', { maximumFractionDigits: 2 })}` : '--';
+}
+
+// Whole calendar days from today to the deadline (negative = already closed).
+export function daysUntil(d: string | null | undefined): number | null {
+  if (!d) return null;
+  const end = new Date(d);
+  if (isNaN(end.getTime())) return null;
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const endDay = new Date(end); endDay.setHours(0, 0, 0, 0);
+  return Math.round((endDay.getTime() - today.getTime()) / 86_400_000);
+}
+
+export function formatDateTime(d: string | null | undefined): string {
+  if (!d) return '--';
+  const dt = new Date(d);
+  return isNaN(dt.getTime()) ? '--' : dt.toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+
+// <input type="datetime-local"> wants local "YYYY-MM-DDTHH:mm".
+export function toDateTimeLocal(d: string | null | undefined): string {
+  if (!d) return '';
+  const dt = new Date(d);
+  if (isNaN(dt.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}T${pad(dt.getHours())}:${pad(dt.getMinutes())}`;
+}
+
 export function getBidTheme(darkMode: boolean) {
   return {
     cardBg: darkMode ? 'bg-gray-800 border-gray-700' : 'bg-white border-gray-200',

@@ -1,31 +1,34 @@
 import { NextRequest, NextResponse } from 'next/server'
 import bcrypt from 'bcryptjs'
 import { query } from '@/lib/db'
-import { requireAuth } from '@/lib/auth'
+import { callerIsAdmin } from '@/lib/access'
 
 export async function PUT(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const auth = await requireAuth(req)
-    if (auth instanceof NextResponse) return auth
-
     const { id } = await params
-    const isSelf = auth.userId === id
-    if (!auth.isAdmin && !isSelf) {
-      return NextResponse.json({ error: 'You do not have permission to edit this user' }, { status: 403 })
-    }
-
     const body = await req.json()
-    let { fullName, email, roleCode, password, avatar, globalAccess, firmAccess } = body
-    // Role and firm/global access are admin-only fields -- a non-admin editing their own
-    // profile (Profile.tsx) sends roleCode back unchanged, but must never be able to grant
-    // themselves a different role or wider firm access by tampering with the request body.
-    if (!auth.isAdmin) {
-      roleCode = undefined
-      globalAccess = undefined
-      firmAccess = undefined
+    // An Admin can edit anyone. Everyone else can edit only their own name, email, password and photo --
+    // never their role, username, firm access or permissions (otherwise anyone could make themselves Admin).
+    const admin = await callerIsAdmin(req)
+    if (!admin && req.headers.get('x-user-id') !== id) return NextResponse.json({ error: 'Only an Admin can edit other users.' }, { status: 403 })
+    const { fullName, email, password, avatar } = body
+    const { username: rawUsername, roleCode, globalAccess, firmAccess, customPermissions } = admin ? body : ({} as typeof body)
+
+    // Username can be changed. It must be non-empty and not used by anyone else (it is what people log in with).
+    const username = typeof rawUsername === 'string' ? rawUsername.trim() : undefined
+    if (username !== undefined) {
+      if (!username) return NextResponse.json({ error: 'Username cannot be empty' }, { status: 400 })
+      if (/\s/.test(username)) return NextResponse.json({ error: 'Username cannot contain spaces' }, { status: 400 })
+      const nameConflict = await query<Record<string, unknown>>(
+        `SELECT id FROM user WHERE username = ? AND id != ?`,
+        [username, id]
+      )
+      if (nameConflict.length > 0) {
+        return NextResponse.json({ error: 'This username is already taken' }, { status: 409 })
+      }
     }
 
     // Check email uniqueness
@@ -51,6 +54,7 @@ export async function PUT(
     // (e.g. just a password or avatar change) can never null out the others.
     const setParts: string[] = []
     const setValues: unknown[] = []
+    if (username !== undefined) { setParts.push('username=?'); setValues.push(username) }
     if (fullName !== undefined) { setParts.push('fullName=?'); setValues.push(fullName) }
     if (email !== undefined) { setParts.push('email=?'); setValues.push(email) }
     if (roleCode !== undefined) { setParts.push('roleCode=?'); setValues.push(roleCode) }
@@ -64,17 +68,17 @@ export async function PUT(
       setValues.push(avatar)
     }
 
-    // Feature access is role-only now (see Roles & Permissions) -- there is no per-user
-    // override to persist here. `customPermissions` used to be written on every save
-    // whenever globalAccess was sent (which is always, since the form always includes it),
-    // which meant any edit to any user -- even just their name -- silently overwrote that
-    // column to null. Since nothing reads it anymore either, it's simplest to just stop
-    // touching it here rather than recompute a value nobody uses.
     const isGlobal = globalAccess !== undefined ? globalAccess !== false : undefined
+    const customPermsJson = Array.isArray(customPermissions) && customPermissions.length > 0
+      ? JSON.stringify(customPermissions) : null
+
     if (isGlobal !== undefined) {
       const firmAccessJson = !isGlobal && firmAccess ? JSON.stringify(firmAccess) : null
-      setParts.push('globalAccess=?', 'firmAccess=?')
-      setValues.push(isGlobal ? 1 : 0, firmAccessJson)
+      setParts.push('globalAccess=?', 'firmAccess=?', 'customPermissions=?')
+      setValues.push(isGlobal ? 1 : 0, firmAccessJson, customPermsJson)
+    } else if (customPermissions !== undefined) {
+      setParts.push('customPermissions=?')
+      setValues.push(customPermsJson)
     }
 
     if (setParts.length > 0) {
@@ -84,7 +88,7 @@ export async function PUT(
 
     const [userRow] = await query<Record<string, unknown>>(
       `SELECT u.id, u.username, u.fullName, u.email, u.roleCode, u.isActive, u.lastLogin, u.avatar,
-              u.globalAccess, u.firmAccess,
+              u.globalAccess, u.firmAccess, u.customPermissions,
               md.code AS role_code, md.value AS role_value, md.groupCode AS role_groupCode
        FROM user u LEFT JOIN masterdata md ON u.roleCode = md.code WHERE u.id = ?`,
       [id]
@@ -102,6 +106,7 @@ export async function PUT(
       role: userRow.role_code ? { code: userRow.role_code, value: userRow.role_value, groupCode: userRow.role_groupCode } : null,
       globalAccess: (userRow.globalAccess as number) !== 0,
       firmAccess: userRow.firmAccess ?? null,
+      customPermissions: userRow.customPermissions ?? null,
     })
   } catch (error) {
     console.error('Update user error:', error)
@@ -114,15 +119,11 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const auth = await requireAuth(req)
-    if (auth instanceof NextResponse) return auth
-    if (!auth.isAdmin) return NextResponse.json({ error: 'Admin access required' }, { status: 403 })
-
     const { id } = await params
+    if (!(await callerIsAdmin(req))) return NextResponse.json({ error: 'Only an Admin can delete users.' }, { status: 403 })
     await query(`UPDATE user SET isDeleted = 1 WHERE id = ?`, [id])
     return NextResponse.json({ success: true })
-  } catch (e) {
-    console.error("API error:", e)
+  } catch {
     return NextResponse.json({ error: 'Failed to delete user' }, { status: 500 })
   }
 }

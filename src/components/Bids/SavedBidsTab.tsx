@@ -1,17 +1,24 @@
 'use client'
 
+import AssigneePicker, { ALL_USERS } from './AssigneePicker';
+import BidTeamModal from './BidTeamModal';
 import React, { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
 import {
   Search, Trash2, FileText, Loader2, Check,
-  FolderOpen, X, Download, SlidersHorizontal, UserCircle, Tag,
-  Eye, EyeOff, FileCode2, Plus, Table2, GripVertical,
+  FolderOpen, X, Download, SlidersHorizontal, UserCircle, Users, Tag,
+  Eye, EyeOff, FileCode2, Plus, Table2, GripVertical, FileDown, Building2, CalendarClock,
 } from 'lucide-react';
 import { useApp } from '../../store/AppContext';
 import toast from 'react-hot-toast';
 import ConfirmModal from '../UI/ConfirmModal';
-import { pdfUrl, formatDate, sanitizeHtml, renderMdParts, mdToHtml, getBidTheme } from './utils';
+import { pdfUrl, formatDate, renderMdParts, mdToHtml, getBidTheme } from './utils';
+import SafeHtml from './SafeHtml';
 import type { SavedBid } from './types';
+import BidInsightsPanel, { deadlineBadge } from './BidInsightsPanel';
+import { exportBidListPdf } from '../../utils/bidReport';
+import { hasPerm } from '../../utils/permissions';
+import DriveBadge from '../UI/DriveBadge';
 
 interface Props {
   savedBids: SavedBid[];
@@ -38,6 +45,15 @@ export default function SavedBidsTab({
 
   const [search, setSearch]                   = useState('');
   const [categoryFilter, setCategoryFilter]   = useState('');
+  const [dateFrom, setDateFrom]               = useState('');
+  const [dateTo, setDateTo]                   = useState('');
+  const [deptFilter, setDeptFilter]           = useState('');
+  const [firmFilter, setFirmFilter]           = useState('');
+  const [assigneeFilter, setAssigneeFilter]   = useState('');
+  const [statusFilter, setStatusFilter]       = useState('');
+  const [valueMin, setValueMin]               = useState('');
+  const [valueMax, setValueMax]               = useState('');
+  const [sortBy, setSortBy]                   = useState<'saved' | 'lastDateAsc' | 'lastDateDesc'>('saved');
   const [currentPage, setCurrentPage]         = useState(1);
   const [pageSize, setPageSize]               = useState(10);
   const [showColumnFilter, setShowColumnFilter] = useState(false);
@@ -49,6 +65,7 @@ export default function SavedBidsTab({
   const [bidToDelete, setBidToDelete]   = useState<string | null>(null);
   const [assignMenu, setAssignMenu]     = useState<string | null>(null);
   const [assigningBid, setAssigningBid] = useState<string | null>(null);
+  const [teamBid, setTeamBid] = useState<SavedBid | null>(null);
   const [bidStatusOptions, setBidStatusOptions] = useState<{ code: string; value: string }[]>([]);
 
   useEffect(() => {
@@ -70,13 +87,13 @@ export default function SavedBidsTab({
     'Bid Address', 'Terms & Conditions',
   ];
   const [showManualModal, setShowManualModal] = useState(false);
-  const [manualBasics, setManualBasics] = useState({ title: '', gemOrderId: '', categoryCode: '', assignedTo: '' });
+  const [manualBasics, setManualBasics] = useState({ title: '', gemOrderId: '', categoryCode: '', assignedTo: '', firmId: '' });
   const [manualRows, setManualRows] = useState<{ name: string; value: string }[]>([]);
   const [savingManual, setSavingManual] = useState(false);
   const [manualGemDuplicate, setManualGemDuplicate] = useState(false);
 
   function openManualModal() {
-    setManualBasics({ title: '', gemOrderId: '', categoryCode: '', assignedTo: '' });
+    setManualBasics({ title: '', gemOrderId: '', categoryCode: '', assignedTo: '', firmId: '' });
     setManualRows(DEFAULT_MANUAL_ROWS.map(name => ({ name, value: '' })));
     setManualGemDuplicate(false);
     setShowManualModal(true);
@@ -134,6 +151,7 @@ export default function SavedBidsTab({
         parameters,
         offeredProduct: null,
         categoryCode: manualBasics.categoryCode || null,
+        firmId: manualBasics.firmId || null,
         buyerTerms: null,
         bidStatus: null
       });
@@ -147,7 +165,7 @@ export default function SavedBidsTab({
     }
   }
 
-  useEffect(() => { setCurrentPage(1); }, [search, categoryFilter, pageSize]);
+  useEffect(() => { setCurrentPage(1); }, [search, categoryFilter, dateFrom, dateTo, deptFilter, firmFilter, assigneeFilter, statusFilter, valueMin, valueMax, sortBy, pageSize]);
 
   useEffect(() => {
     function handleClickOutside(e: MouseEvent) {
@@ -166,8 +184,28 @@ export default function SavedBidsTab({
     return () => window.removeEventListener('resize', measure);
   }, [expandedId, savedBids.length]);
 
+  const deptOptions = Array.from(new Set(savedBids.map(b => (b.department || '').trim()).filter(Boolean))).sort();
+  const assigneeOptions = Array.from(new Set(savedBids.flatMap(b => (b.uploadedBy || '').split(',').map(x => x.trim()).filter(x => x && x !== 'All Users')))).sort();
+  const hasFilters = !!(categoryFilter || dateFrom || dateTo || deptFilter || firmFilter || assigneeFilter || statusFilter || valueMin || valueMax);
+  function clearFilters() { setCategoryFilter(''); setDateFrom(''); setDateTo(''); setDeptFilter(''); setFirmFilter(''); setAssigneeFilter(''); setStatusFilter(''); setValueMin(''); setValueMax(''); }
+  // Quick "last date" ranges: today .. N days ahead, or already closed.
+  function quickRange(kind: 'today' | '3' | '7' | 'closed') {
+    const iso = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+    const t = new Date(); const plus = (n: number) => { const d = new Date(); d.setDate(d.getDate() + n); return d; };
+    if (kind === 'closed') { setDateFrom(''); setDateTo(iso(new Date(t.getTime() - 86400000))); }
+    else { setDateFrom(iso(t)); setDateTo(iso(kind === 'today' ? t : plus(Number(kind)))); }
+  }
+
   const filteredBids = savedBids.filter(b => {
     if (categoryFilter && b.categoryCode !== categoryFilter) return false;
+    if (dateFrom && (!b.bidEndDate || new Date(b.bidEndDate) < new Date(`${dateFrom}T00:00:00`))) return false;
+    if (dateTo && (!b.bidEndDate || new Date(b.bidEndDate) > new Date(`${dateTo}T23:59:59`))) return false;
+    if (deptFilter && (b.department || '').trim() !== deptFilter) return false;
+    if (firmFilter && b.firmId !== firmFilter) return false;
+    if (assigneeFilter === '__none' ? !!b.uploadedBy : assigneeFilter && !((b.uploadedBy || '').split(',').map(x => x.trim()).some(x => x === assigneeFilter || x === 'All Users'))) return false;
+    if (statusFilter === '__none' ? !!b.bidStatus : statusFilter && b.bidStatus !== statusFilter) return false;
+    if (valueMin && !(Number(b.bidValue) >= Number(valueMin))) return false;
+    if (valueMax && !(b.bidValue != null && Number(b.bidValue) <= Number(valueMax))) return false;
     if (!search.trim()) return true;
     const q = search.toLowerCase();
     return (
@@ -180,6 +218,11 @@ export default function SavedBidsTab({
       )
     );
   });
+
+  if (sortBy !== 'saved') {
+    const t = (b: SavedBid) => (b.bidEndDate ? new Date(b.bidEndDate).getTime() : Infinity);
+    filteredBids.sort((a, b) => (sortBy === 'lastDateAsc' ? t(a) - t(b) : (isFinite(t(b)) ? t(b) : -Infinity) - (isFinite(t(a)) ? t(a) : -Infinity)));
+  }
 
   const allParameterKeys = Array.from(new Set(
     filteredBids.flatMap(b => (b.parameters || []).map(p => p.parameterName))
@@ -198,7 +241,14 @@ export default function SavedBidsTab({
         'Title': b.title,
         'GEM Order ID': b.gemOrderId || '',
         'File Name': b.fileName,
+        'Status': bidStatusOptions.find(o => o.code === b.bidStatus)?.value || '',
         ...(canSeeAssignee ? { 'Assigned To': b.uploadedBy || '' } : {}),
+        'Firm': state.firms.find(f => f.id === b.firmId)?.name || '',
+        'Department': b.department || '',
+        'Bid End Date': b.bidEndDate ? new Date(b.bidEndDate).toLocaleString('en-IN') : '',
+        'Est. Bid Value': b.bidValue ?? '',
+        'EMD Amount': b.emdAmount ?? '',
+        'EPBG Amount': b.epbgAmount ?? '',
         'Date': formatDate(b.createdOn),
       };
       allParameterKeys.forEach(key => {
@@ -223,13 +273,13 @@ export default function SavedBidsTab({
     toast.success('Bid deleted');
   }
 
-  async function handleAssignBid(bidId: string, userName: string | null) {
+  async function handleAssignBid(bidId: string, userName: string | null, keepOpen = false) {
     setAssigningBid(bidId);
-    setAssignMenu(null);
+    if (!keepOpen) setAssignMenu(null);
     try {
       await axios.patch(`/api/bids/${bidId}`, { uploadedBy: userName });
       setSavedBids(prev => prev.map(b => b.id === bidId ? { ...b, uploadedBy: userName } : b));
-      toast.success(userName ? `Assigned to ${userName}` : 'Unassigned');
+      toast.success(userName ? `Assigned to ${userName === ALL_USERS ? 'all users' : userName}` : 'Unassigned');
     } catch {
       toast.error('Failed to assign bid');
     } finally {
@@ -237,15 +287,6 @@ export default function SavedBidsTab({
     }
   }
 
-  async function handleStatusChange(bidId: string, newStatus: string) {
-    try {
-      await axios.patch(`/api/bids/${bidId}`, { bidStatus: newStatus });
-      setSavedBids(prev => prev.map(b => b.id === bidId ? { ...b, bidStatus: newStatus } : b));
-      toast.success('Bid status updated');
-    } catch {
-      toast.error('Failed to update status');
-    }
-  }
 
   async function toggleExpand(bid: SavedBid) {
     if (expandedId === bid.id) { setExpandedId(null); return; }
@@ -410,20 +451,52 @@ export default function SavedBidsTab({
           <span className={`text-sm font-medium flex-shrink-0 ${textSecondary}`}>
             {filteredBids.length} bid{filteredBids.length !== 1 ? 's' : ''}
           </span>
-          <button
+          {hasPerm(state, 'create') && <button
             onClick={openManualModal}
             className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-xl text-sm font-medium hover:shadow-lg hover:shadow-blue-500/25 transition flex-shrink-0"
           >
             <Plus size={15} /> Add Bid Manually
-          </button>
-          <button
+          </button>}
+          {hasPerm(state, 'download') && <button
             onClick={exportToExcel}
             disabled={filteredBids.length === 0}
             className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-emerald-500 to-green-600 text-white rounded-xl text-sm font-medium hover:shadow-lg hover:shadow-emerald-500/25 transition disabled:opacity-40 disabled:cursor-not-allowed flex-shrink-0"
           >
             <Download size={15} /> Excel Export
-          </button>
+          </button>}
+          {hasPerm(state, 'download') && <button
+            onClick={() => exportBidListPdf(filteredBids, id => state.firms.find(f => f.id === id)?.name || '--').catch(() => toast.error('Failed to generate PDF'))}
+            disabled={filteredBids.length === 0}
+            className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-rose-500 to-red-600 text-white rounded-xl text-sm font-medium hover:shadow-lg hover:shadow-rose-500/25 transition disabled:opacity-40 disabled:cursor-not-allowed flex-shrink-0"
+          >
+            <FileDown size={15} /> PDF Export
+          </button>}
         </div>
+      </div>
+
+      {/* Filters */}
+      <div className={`${cardBg} rounded-2xl border p-4 flex flex-wrap items-end gap-3`}>
+        {(() => {
+          const f = `px-3 py-2 rounded-lg border text-xs outline-none ${darkMode ? 'bg-gray-700 border-gray-600 text-gray-200' : 'bg-white border-gray-200 text-gray-700'}`;
+          const lab = `block text-[10px] font-bold uppercase tracking-wide mb-1 ${textSecondary}`;
+          return (<>
+            <div><span className={lab}>Last date from</span><input type="date" value={dateFrom} onChange={e => setDateFrom(e.target.value)} className={f} /></div>
+            <div><span className={lab}>to</span><input type="date" value={dateTo} onChange={e => setDateTo(e.target.value)} className={f} /></div>
+            <div className="flex gap-1.5">
+              {([['today', 'Today'], ['3', '3 days'], ['7', '7 days'], ['closed', 'Closed']] as const).map(([k, l]) => (
+                <button key={k} onClick={() => quickRange(k)} className={`px-2.5 py-2 rounded-lg text-[11px] font-semibold border ${darkMode ? 'border-gray-600 text-gray-300 hover:bg-gray-700' : 'border-gray-200 text-gray-600 hover:bg-gray-50'}`}>{l}</button>
+              ))}
+            </div>
+            <div><span className={lab}>Department</span><select value={deptFilter} onChange={e => setDeptFilter(e.target.value)} className={`${f} max-w-[180px]`}><option value="">All</option>{deptOptions.map(d => <option key={d}>{d}</option>)}</select></div>
+            <div><span className={lab}>Firm</span><select value={firmFilter} onChange={e => setFirmFilter(e.target.value)} className={`${f} max-w-[160px]`}><option value="">All</option>{state.firms.filter(x => x.isActive !== false).map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select></div>
+            <div><span className={lab}>Assigned to</span><select value={assigneeFilter} onChange={e => setAssigneeFilter(e.target.value)} className={f}><option value="">Anyone</option><option value="__none">Unassigned</option>{assigneeOptions.map(a => <option key={a}>{a}</option>)}</select></div>
+            <div><span className={lab}>Status</span><select value={statusFilter} onChange={e => setStatusFilter(e.target.value)} className={`${f} max-w-[170px]`}><option value="">All</option><option value="__none">No status</option>{bidStatusOptions.map(o => <option key={o.code} value={o.code}>{o.value}</option>)}</select></div>
+            <div><span className={lab}>Value min</span><input type="number" min="0" value={valueMin} onChange={e => setValueMin(e.target.value)} className={`${f} w-24`} /></div>
+            <div><span className={lab}>Value max</span><input type="number" min="0" value={valueMax} onChange={e => setValueMax(e.target.value)} className={`${f} w-24`} /></div>
+            <div><span className={lab}>Sort</span><select value={sortBy} onChange={e => setSortBy(e.target.value as typeof sortBy)} className={f}><option value="saved">Recently saved</option><option value="lastDateAsc">Last date: soonest</option><option value="lastDateDesc">Last date: latest</option></select></div>
+            {hasFilters && <button onClick={clearFilters} className="flex items-center gap-1 text-xs font-semibold text-red-500 pb-2"><X size={12} /> Clear filters</button>}
+          </>);
+        })()}
       </div>
 
       {/* List */}
@@ -451,7 +524,7 @@ export default function SavedBidsTab({
                 <tr>
                   <th className={`px-3 py-2.5 font-medium text-xs ${textPrimary} border-b border-r ${darkMode ? 'border-gray-700' : 'border-gray-200'} w-12 text-center`}>#</th>
                   <th className={`px-3 py-2.5 font-medium text-xs ${textPrimary} border-b border-r ${darkMode ? 'border-gray-700' : 'border-gray-200'} min-w-[180px] max-w-[220px]`}>Bid Details</th>
-                  <th className={`px-3 py-2.5 font-medium text-xs ${textPrimary} border-b border-r ${darkMode ? 'border-gray-700' : 'border-gray-200'} w-[240px] text-center`}>Status</th>
+                  <th className={`px-3 py-2.5 font-medium text-xs ${textPrimary} border-b border-r ${darkMode ? 'border-gray-700' : 'border-gray-200'} min-w-[130px]`}>Status</th>
                   {visibleParameterKeys.map(key => (
                     <th key={key} className={`px-3 py-2.5 font-medium text-xs ${textPrimary} border-b border-r ${darkMode ? 'border-gray-700' : 'border-gray-200'} min-w-[200px] max-w-[280px] align-top whitespace-nowrap`}>
                       {key}
@@ -497,37 +570,26 @@ export default function SavedBidsTab({
                               👤 {bid.uploadedBy}
                             </span>
                           )}
+                          {bid.firmId && state.firms.find(f => f.id === bid.firmId) && (
+                            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ${darkMode ? 'bg-teal-900/40 text-teal-300' : 'bg-teal-50 text-teal-700'}`}>
+                              <Building2 size={9} /> {state.firms.find(f => f.id === bid.firmId)?.name}
+                            </span>
+                          )}
+                          {(() => {
+                            const b = deadlineBadge(bid.bidEndDate);
+                            if (!b) return null;
+                            const cls = { red: 'bg-red-100 text-red-700', amber: 'bg-amber-100 text-amber-700', green: 'bg-emerald-100 text-emerald-700', gray: 'bg-gray-200 text-gray-600' }[b.tone];
+                            return <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${cls}`}><CalendarClock size={9} /> {b.text}</span>;
+                          })()}
                         </div>
                       </td>
-                      <td className={`px-4 py-3 border-r ${darkMode ? 'border-gray-700' : 'border-gray-200'} min-w-[240px] text-center`}>
-                        <div className="relative inline-block w-full">
-                          <select
-                            value={bid.bidStatus || ''}
-                            onChange={(e) => handleStatusChange(bid.id, e.target.value)}
-                            className={`w-full appearance-none px-2 py-1.5 pr-6 rounded-lg text-[11px] font-bold outline-none transition cursor-pointer border whitespace-nowrap ${
-                              bid.bidStatus === 'BID_RA_AWARDED'
-                                ? darkMode ? 'bg-emerald-900/30 text-emerald-400 border-emerald-800' : 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                : darkMode ? 'bg-gray-800 text-gray-300 border-gray-600' : 'bg-white text-gray-600 border-gray-300'
-                            }`}
-                          >
-                            <option value="" disabled>Select Status</option>
-                            {(bidStatusOptions.length > 0 ? bidStatusOptions : [
-                              { code: 'EVAL_SINGLE_PACKET', value: 'Evaluation :- IN Single Packet Bid' },
-                              { code: 'FIN_EVAL_TWO_PACKET', value: 'Financial Evaluation:- IN Two Packet Bid' },
-                              { code: 'TECH_EVALUATED', value: 'Technical Evaluated' },
-                              { code: 'BID_RA_AWARDED', value: 'Bid /RA Awarded' },
-                            ]).map(opt => (
-                              <option key={opt.code} value={opt.code}>{opt.value}</option>
-                            ))}
-                          </select>
-                          <div className={`pointer-events-none absolute inset-y-0 right-0 flex items-center px-1.5 ${
-                            bid.bidStatus === 'BID_RA_AWARDED'
-                              ? darkMode ? 'text-emerald-500' : 'text-emerald-600'
-                              : textSecondary
-                          }`}>
-                            <svg className="fill-current h-3 w-3" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><path d="M9.293 12.95l.707.707L15.657 8l-1.414-1.414L10 10.828 5.757 6.586 4.343 8z"/></svg>
-                          </div>
-                        </div>
+                      <td className={`px-3 py-2.5 border-r ${darkMode ? 'border-gray-700' : 'border-gray-200'} align-top`}>
+                        {(() => {
+                          const label = bidStatusOptions.find(o => o.code === bid.bidStatus)?.value;
+                          return label
+                            ? <span className={`inline-flex px-2.5 py-1 rounded-full text-[11px] font-semibold ${darkMode ? 'bg-indigo-900/40 text-indigo-300' : 'bg-indigo-50 text-indigo-700'}`}>{label}</span>
+                            : <span className={`text-xs ${textSecondary}`}>-</span>;
+                        })()}
                       </td>
                       {visibleParameterKeys.map(key => {
                         const param = bid.parameters?.find(p => p.parameterName === key);
@@ -562,6 +624,14 @@ export default function SavedBidsTab({
                             <FileCode2 size={15} />
                           </button>
 
+                          <button
+                            onClick={() => setTeamBid(bid)}
+                            className={`p-1.5 rounded-lg transition ${darkMode ? 'text-teal-400 hover:bg-teal-900/20' : 'text-teal-600 hover:bg-teal-50'}`}
+                            title="Bid team: who works on it, and pass it to the next person"
+                          >
+                            <Users size={15} />
+                          </button>
+
                           {canSeeAssignee && (
                             <div className="relative">
                               <button
@@ -579,40 +649,14 @@ export default function SavedBidsTab({
                               {assignMenu === bid.id && (
                                 <>
                                   <div className="fixed inset-0 z-20" onClick={() => setAssignMenu(null)} />
-                                  <div className={`absolute right-0 top-9 w-48 rounded-xl shadow-xl border z-30 py-1 overflow-hidden ${darkMode ? 'bg-gray-800 border-gray-700' : 'bg-white border-gray-200'}`}>
-                                    <p className={`px-3 py-2 text-[10px] font-bold uppercase tracking-wider border-b ${darkMode ? 'text-gray-500 border-gray-700' : 'text-gray-400 border-gray-100'}`}>
-                                      Assign To
-                                    </p>
-                                    <button
-                                      onClick={() => handleAssignBid(bid.id, null)}
-                                      className={`w-full flex items-center gap-2 px-3 py-2 text-xs transition ${
-                                        !bid.uploadedBy
-                                          ? darkMode ? 'bg-gray-700 text-gray-200' : 'bg-gray-50 text-gray-700'
-                                          : darkMode ? 'text-gray-400 hover:bg-gray-700' : 'text-gray-500 hover:bg-gray-50'
-                                      }`}
-                                    >
-                                      <span className="w-5 h-5 rounded-full bg-gray-300 flex items-center justify-center text-[10px] text-gray-600 flex-shrink-0">—</span>
-                                      Unassigned
-                                    </button>
-                                    <div className={`max-h-44 overflow-y-auto`}>
-                                      {state.users.filter(u => u.isActive !== false).map(u => (
-                                        <button
-                                          key={u.id}
-                                          onClick={() => handleAssignBid(bid.id, u.fullName || u.username)}
-                                          className={`w-full flex items-center gap-2 px-3 py-2 text-xs transition ${
-                                            bid.uploadedBy === (u.fullName || u.username)
-                                              ? darkMode ? 'bg-indigo-900/40 text-indigo-300' : 'bg-indigo-50 text-indigo-700'
-                                              : darkMode ? 'text-gray-300 hover:bg-gray-700' : 'text-gray-700 hover:bg-gray-50'
-                                          }`}
-                                        >
-                                          <span className="w-5 h-5 rounded-full bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center text-[10px] text-white font-bold flex-shrink-0">
-                                            {(u.fullName || u.username).charAt(0).toUpperCase()}
-                                          </span>
-                                          <span className="truncate">{u.fullName || u.username}</span>
-                                          {bid.uploadedBy === (u.fullName || u.username) && <Check size={11} className="ml-auto flex-shrink-0 text-indigo-500" />}
-                                        </button>
-                                      ))}
-                                    </div>
+                                  <div className={`absolute right-0 top-9 w-64 rounded-xl shadow-xl border z-30 p-3 space-y-2 ${darkMode ? 'bg-gray-800 border-gray-700' : 'bg-white border-gray-200'}`}>
+                                    <p className={`text-[10px] font-bold uppercase tracking-wider ${darkMode ? 'text-gray-500' : 'text-gray-400'}`}>Assign To (one or many)</p>
+                                    <AssigneePicker
+                                      names={state.users.filter(u => u.isActive !== false).map(u => u.fullName || u.username)}
+                                      value={bid.uploadedBy || ''}
+                                      onChange={v => handleAssignBid(bid.id, v || null, true)}
+                                      darkMode={darkMode}
+                                    />
                                   </div>
                                 </>
                               )}
@@ -630,7 +674,7 @@ export default function SavedBidsTab({
                               <FileText size={15} />
                             </button>
                           )}
-                          <button
+                          {hasPerm(state, 'delete') && <button
                             onClick={() => setBidToDelete(bid.id)}
                             className={`p-1.5 rounded-lg transition ${
                               darkMode ? 'text-gray-500 hover:text-red-400 hover:bg-red-900/20' : 'text-gray-400 hover:text-red-500 hover:bg-red-50'
@@ -638,7 +682,7 @@ export default function SavedBidsTab({
                             title="Delete this bid"
                           >
                             <Trash2 size={15} />
-                          </button>
+                          </button>}
                         </div>
                       </td>
                     </tr>
@@ -671,6 +715,7 @@ export default function SavedBidsTab({
                                     <FileText size={13} /> View PDF
                                   </button>
                                 )}
+                                <DriveBadge onDrive={bid.pdfOnDrive} />
                                 <button
                                   onClick={() => setExpandedId(null)}
                                   className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
@@ -682,6 +727,12 @@ export default function SavedBidsTab({
                               </div>
                             </div>
 
+                            <BidInsightsPanel
+                              bid={bid}
+                              statusLabel={bidStatusOptions.find(o => o.code === bid.bidStatus)?.value || null}
+                              onUpdated={patch => setSavedBids(prev => prev.map(b => b.id === bid.id ? { ...b, ...patch } : b))}
+                            />
+
                             {/* BID LIFECYCLE STEPPER */}
                             <div className={`px-8 py-6 border-b ${divider} ${darkMode ? 'bg-gray-800/50' : 'bg-white'}`}>
                               <p className={`text-sm font-bold mb-6 ${textPrimary}`}>Bid Progress</p>
@@ -691,7 +742,7 @@ export default function SavedBidsTab({
                                 
                                 {/* Active Line */}
                                 <div className="absolute top-3.5 left-10 h-1.5 rounded-full bg-emerald-500 transition-all duration-500" 
-                                  style={{ width: bid.bidStatus === 'WON' || bid.bidStatus === 'LOST' ? 'calc(100% - 5rem)' : bid.uploadedBy ? 'calc(50% - 2.5rem)' : '0%' }} 
+                                  style={{ width: bid.uploadedBy ? 'calc(100% - 5rem)' : '0%' }} 
                                 />
 
                                 {/* Step 1: Saved */}
@@ -722,28 +773,6 @@ export default function SavedBidsTab({
                                   </div>
                                 </div>
 
-                                {/* Step 3: Actioned */}
-                                <div className="relative flex flex-col items-center gap-2 z-10 w-32">
-                                  <div className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-sm shadow-md ring-4 ring-white dark:ring-gray-800 transition-colors duration-500 ${
-                                    bid.bidStatus === 'WON' ? 'bg-emerald-500 text-white'
-                                    : bid.bidStatus === 'LOST' ? 'bg-red-500 text-white'
-                                    : (darkMode ? 'bg-gray-700 text-gray-400' : 'bg-gray-200 text-gray-500')
-                                  }`}>
-                                    {bid.bidStatus === 'WON' ? <Check size={16} strokeWidth={3} /> : bid.bidStatus === 'LOST' ? <X size={16} strokeWidth={3} /> : '3'}
-                                  </div>
-                                  <div className="text-center">
-                                    <div className={`text-xs font-bold ${
-                                      bid.bidStatus === 'WON' ? 'text-emerald-600 dark:text-emerald-400'
-                                      : bid.bidStatus === 'LOST' ? 'text-red-600 dark:text-red-400'
-                                      : textPrimary
-                                    }`}>
-                                      {bid.bidStatus === 'WON' ? 'Bid Won' : bid.bidStatus === 'LOST' ? 'Bid Lost' : 'Result'}
-                                    </div>
-                                    <div className={`text-[10px] font-medium mt-0.5 ${textSecondary}`}>
-                                      {bid.bidStatus === 'WON' ? 'Success!' : bid.bidStatus === 'LOST' ? 'Not selected' : 'Awaiting outcome'}
-                                    </div>
-                                  </div>
-                                </div>
                               </div>
                             </div>
 
@@ -753,17 +782,17 @@ export default function SavedBidsTab({
                                   <div className={`mb-6 p-4 rounded-xl border ${darkMode ? 'bg-blue-900/20 border-blue-800/50' : 'bg-blue-50 border-blue-100'}`}>
                                     <h4 className={`text-sm font-bold mb-2 ${darkMode ? 'text-blue-400' : 'text-blue-700'}`}>Your Offered Product Details</h4>
                                     {expandedHtml[bid.id]?.offered ? (
-                                      <div className="bid-markdown" dangerouslySetInnerHTML={{ __html: sanitizeHtml(expandedHtml[bid.id].offered) }} />
+                                      <SafeHtml className="bid-markdown" html={expandedHtml[bid.id].offered} />
                                     ) : (
                                       <p className={`text-sm whitespace-pre-wrap ${darkMode ? 'text-gray-300' : 'text-gray-700'}`}>{bid.offeredProduct}</p>
                                     )}
                                   </div>
                                 )}
                                 {expandedHtml[bid.id].overview && (
-                                  <div className="bid-markdown mb-6" dangerouslySetInnerHTML={{ __html: sanitizeHtml(expandedHtml[bid.id].overview) }} />
+                                  <SafeHtml className="bid-markdown mb-6" html={expandedHtml[bid.id].overview} />
                                 )}
                                 {expandedHtml[bid.id].detail && (
-                                  <div className="bid-markdown" dangerouslySetInnerHTML={{ __html: sanitizeHtml(expandedHtml[bid.id].detail) }} />
+                                  <SafeHtml className="bid-markdown" html={expandedHtml[bid.id].detail} />
                                 )}
                               </div>
                             ) : (
@@ -897,6 +926,21 @@ export default function SavedBidsTab({
                 </div>
               </div>
 
+              <div>
+                <label className={`block text-xs font-semibold mb-1.5 ${textSecondary}`}>Firm (bidding firm)</label>
+                <select
+                  value={manualBasics.firmId}
+                  onChange={e => setManualBasics(p => ({ ...p, firmId: e.target.value }))}
+                  className={`w-full px-3 py-2.5 rounded-xl border text-sm outline-none transition ${
+                    darkMode ? 'bg-gray-700 border-gray-600 text-white' : 'bg-white border-gray-300 text-gray-900'
+                  }`}
+                >
+                  <option value="">— Not linked —</option>
+                  {state.firms.filter(f => f.isActive !== false).map(f => (
+                    <option key={f.id} value={f.id}>{f.name}</option>
+                  ))}
+                </select>
+              </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className={`block text-xs font-semibold mb-1.5 ${textSecondary}`}>Category</label>
@@ -916,18 +960,12 @@ export default function SavedBidsTab({
                 {canSeeAssignee && (
                   <div>
                     <label className={`block text-xs font-semibold mb-1.5 ${textSecondary}`}>Assign To</label>
-                    <select
+                    <AssigneePicker
+                      names={state.users.filter(u => u.isActive !== false).map(u => u.fullName || u.username)}
                       value={manualBasics.assignedTo}
-                      onChange={e => setManualBasics(p => ({ ...p, assignedTo: e.target.value }))}
-                      className={`w-full px-3 py-2.5 rounded-xl border text-sm outline-none transition ${
-                        darkMode ? 'bg-gray-700 border-gray-600 text-white' : 'bg-white border-gray-300 text-gray-900'
-                      }`}
-                    >
-                      <option value="">— Unassigned —</option>
-                      {state.users.filter(u => u.isActive !== false).map(u => (
-                        <option key={u.id} value={u.fullName || u.username}>{u.fullName || u.username}</option>
-                      ))}
-                    </select>
+                      onChange={v => setManualBasics(p => ({ ...p, assignedTo: v }))}
+                      darkMode={darkMode}
+                    />
                   </div>
                 )}
               </div>
@@ -1027,6 +1065,15 @@ export default function SavedBidsTab({
             </div>
           </div>
         </div>
+      )}
+      {teamBid && (
+        <BidTeamModal
+          bidId={teamBid.id}
+          bidLabel={teamBid.gemOrderId || teamBid.title}
+          canManage={canSeeAssignee}
+          onClose={() => setTeamBid(null)}
+          onChanged={() => { fetchSavedBids(); }}
+        />
       )}
     </div>
   );

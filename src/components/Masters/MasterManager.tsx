@@ -8,6 +8,7 @@ import DataTable from '../UI/DataTable';
 import Badge from '../UI/Badge';
 import ConfirmModal from '../UI/ConfirmModal';
 import { Plus, Edit3, Trash2, Search } from 'lucide-react';
+import { hasPerm } from '../../utils/permissions';
 
 interface MasterItem {
   id: string;
@@ -109,9 +110,9 @@ export default function MasterManager({ title, description, items, onAdd, onUpda
     )},
     { key: 'actions', label: 'Actions', sortable: false, render: (item: MasterItem) => (
       <div className="flex items-center gap-1">
-        <button onClick={() => openEdit(item)} className={`p-2 rounded-lg ${darkMode ? 'hover:bg-gray-700 text-blue-400' : 'hover:bg-blue-50 text-blue-500'}`}>
+        {hasPerm(state, 'edit') && <button onClick={() => openEdit(item)} className={`p-2 rounded-lg ${darkMode ? 'hover:bg-gray-700 text-blue-400' : 'hover:bg-blue-50 text-blue-500'}`}>
           <Edit3 size={16} />
-        </button>
+        </button>}
         <button onClick={() => setItemToDelete(item.id)} className={`p-2 rounded-lg ${darkMode ? 'hover:bg-gray-700 text-red-400' : 'hover:bg-red-50 text-red-500'}`}>
           <Trash2 size={16} />
         </button>
@@ -126,9 +127,9 @@ export default function MasterManager({ title, description, items, onAdd, onUpda
           <h2 className={`text-2xl font-bold ${darkMode ? 'text-white' : 'text-gray-900'}`}>{title}</h2>
           <p className={`text-sm ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>{description}</p>
         </div>
-        <button onClick={openAdd} className="flex items-center gap-2 px-5 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-xl text-sm font-medium hover:shadow-lg hover:shadow-blue-500/25 transition">
+        {hasPerm(state, 'create') && <button onClick={openAdd} className="flex items-center gap-2 px-5 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-xl text-sm font-medium hover:shadow-lg hover:shadow-blue-500/25 transition">
           <Plus size={18} /> Add {title.replace(' Master', '')}
-        </button>
+        </button>}
       </div>
 
       <div className={`${cardBg} rounded-2xl border`}>

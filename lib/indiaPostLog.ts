@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { query } from '@/lib/db'
+import { query, migrateIdToGuid } from '@/lib/db'
 import { getCourierValues } from '@/lib/courierSettings'
 
 // Every call to the India Post API is written here (request and India Post's answer), so the answers can be
@@ -10,7 +10,7 @@ async function ensure() {
   if (ensured) return
   await query(`
     CREATE TABLE IF NOT EXISTS india_post_api_log (
-      id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+      id VARCHAR(36) NOT NULL PRIMARY KEY,
       calledAt DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
       api VARCHAR(60) NOT NULL,
       method VARCHAR(8) NOT NULL,
@@ -23,6 +23,7 @@ async function ensure() {
       INDEX idx_ipl_api (api, id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `)
+  await migrateIdToGuid('india_post_api_log')
   await query('DELETE FROM india_post_api_log WHERE calledAt < NOW() - INTERVAL 60 DAY').catch(() => {})
   ensured = true
 }
@@ -53,20 +54,20 @@ export async function logApiCall(c: { url: string; method: string; request?: unk
   try {
     await ensure()
     await query(
-      'INSERT INTO india_post_api_log (api, method, url, request, status, ok, response, ms) VALUES (?,?,?,?,?,?,?,?)',
-      [apiNameOf(c.url), c.method, c.url.slice(0, 600), c.request === undefined ? null : clip(c.request), c.status ?? null,
+      'INSERT INTO india_post_api_log (id, api, method, url, request, status, ok, response, ms) VALUES (?,?,?,?,?,?,?,?,?)',
+      [crypto.randomUUID(), apiNameOf(c.url), c.method, c.url.slice(0, 600), c.request === undefined ? null : clip(c.request), c.status ?? null,
         c.status && c.status >= 200 && c.status < 300 ? 1 : 0, c.response === undefined ? null : clip(c.response), c.ms ?? null])
   } catch (err) {
     console.error('[india-post] could not write the API log:', (err as Error).message)
   }
 }
 
-export interface LogRow { id: number; calledAt: string; api: string; method: string; url: string; request: string | null; status: number | null; ok: number; response: string | null; ms: number | null }
+export interface LogRow { id: string; calledAt: string; api: string; method: string; url: string; request: string | null; status: number | null; ok: number; response: string | null; ms: number | null }
 
 export async function listLog(limit = 40): Promise<Omit<LogRow, 'request' | 'response'>[]> {
   await ensure()
   const n = Math.min(Math.max(Number(limit) || 40, 1), 500)
-  return query<any>(`SELECT id, calledAt, api, method, url, status, ok, ms FROM india_post_api_log ORDER BY id DESC LIMIT ${n}`)
+  return query<any>(`SELECT id, calledAt, api, method, url, status, ok, ms FROM india_post_api_log ORDER BY calledAt DESC LIMIT ${n}`)
 }
 
 export async function clearLog(): Promise<number> {
@@ -78,9 +79,9 @@ export async function clearLog(): Promise<number> {
 /** Rows for a report: the latest call of each API ("latest") or everything in time order ("all"). */
 export async function reportRows(mode: 'latest' | 'all'): Promise<LogRow[]> {
   await ensure()
-  if (mode === 'all') return query<LogRow>('SELECT * FROM india_post_api_log ORDER BY id ASC LIMIT 2000')
+  if (mode === 'all') return query<LogRow>('SELECT * FROM india_post_api_log ORDER BY calledAt ASC LIMIT 2000')
   return query<LogRow>(`SELECT l.* FROM india_post_api_log l
-    JOIN (SELECT api, MAX(id) AS id FROM india_post_api_log GROUP BY api) m ON m.id = l.id ORDER BY l.api ASC`)
+    JOIN (SELECT api, MAX(calledAt) AS at FROM india_post_api_log GROUP BY api) m ON m.api = l.api AND m.at = l.calledAt ORDER BY l.api ASC`)
 }
 
 const pretty = (s: string | null): string => {

@@ -8,6 +8,7 @@ import toast from 'react-hot-toast';
 import ConfirmModal from '../UI/ConfirmModal';
 import Pagination from '../UI/Pagination';
 import AdvancedSpreadsheet from './AdvancedSpreadsheet';
+import { hasPerm } from '../../utils/permissions';
 
 interface SheetSummary {
   id: string;
@@ -56,7 +57,7 @@ export default function SpreadsheetDashboard() {
   // for editing) so a workbook created/renamed by another user shows up without a reload.
   useEffect(() => {
     if (activeSheetId) return;
-    const id = setInterval(() => fetchSheets(true), 5000);
+    const id = setInterval(() => { if (!document.hidden) fetchSheets(true); }, 5000);
     return () => clearInterval(id);
   }, [activeSheetId]);
 
@@ -115,12 +116,12 @@ export default function SpreadsheetDashboard() {
           <h2 className={`text-2xl font-bold ${textPrimary}`}>Workbooks (Advanced)</h2>
           <p className={`text-sm ${textSecondary}`}>Excel-compatible spreadsheets with formulas, multi-sheet tabs, and complex formatting.</p>
         </div>
-        <button
+        {hasPerm(state, 'create') && <button
           onClick={() => { setNewName(''); setShowNewModal(true); }}
           className="flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-emerald-600 to-teal-600 text-white rounded-xl text-sm font-medium hover:shadow-lg hover:shadow-emerald-500/25 transition"
         >
           <Plus size={17} /> New Workbook
-        </button>
+        </button>}
       </div>
 
       {loading ? (

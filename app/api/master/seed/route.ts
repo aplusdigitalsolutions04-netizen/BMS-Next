@@ -14,8 +14,7 @@ export async function POST() {
       }
     }
     return NextResponse.json({ message: 'Master groups seeded successfully' })
-  } catch (e) {
-    console.error("API error:", e)
+  } catch {
     return NextResponse.json({ error: 'Failed to seed master groups' }, { status: 500 })
   }
 }

@@ -1,12 +1,9 @@
-import { NextRequest, NextResponse } from 'next/server'
+import { NextResponse } from 'next/server'
 import { indiaPostReady } from '@/lib/indiaPost'
 import { getBookingConfig, bookingMissingConfig, barcodesLeft, type Service } from '@/lib/indiaPostBooking'
-import { requireCourier } from '@/lib/courierApi'
 
 // What the Create Shipment form needs: whether booking is set up, the sender defaults, and barcodes left.
-export async function GET(req: NextRequest) {
-  const auth = await requireCourier(req)
-  if (auth instanceof NextResponse) return auth
+export async function GET() {
   try {
     const c = await getBookingConfig()
     // Speed Post (SPP) and Business Parcel (IPP) each have their own contract id and barcode series.

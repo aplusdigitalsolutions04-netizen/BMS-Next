@@ -10,6 +10,7 @@ import {
   LayoutGrid, Table2, EyeOff, MoreVertical,
 } from 'lucide-react';
 import { menuItems } from '../Layout/Sidebar';
+import { PERM_DEPS, missingDeps } from '../../utils/permissionDeps';
 import axios from 'axios';
 import toast from 'react-hot-toast';
 import ConfirmModal from '../UI/ConfirmModal';
@@ -37,7 +38,7 @@ function getRoleMeta(roleId: string) {
   return ROLE_META[(roleId || '').toUpperCase()] || FALLBACK_META;
 }
 
-type ModalTab = 'profile' | 'rules';
+type ModalTab = 'profile' | 'features' | 'rules';
 
 export default function UserManagement() {
   const { state, dispatch } = useApp();
@@ -58,6 +59,19 @@ export default function UserManagement() {
   });
   const [globalAccess, setGlobalAccess] = useState(true);
   const [allowedFirms, setAllowedFirms] = useState<string[]>([]);
+  // null = use role defaults; string[] = custom overrides
+  const [customPerms, setCustomPerms] = useState<string[] | null>(null);
+
+  const ALL_ACTION_PERMS = ['create', 'edit', 'delete', 'view', 'download', 'upload', 'approve', 'archive'];
+  const SPECIAL_PERMS: { key: string; label: string; desc: string }[] = [
+    { key: 'show:assign-column', label: 'Assign Column', desc: 'Can view and use the "Assign To" column on bids' },
+    { key: 'bid:edit-parameters', label: 'Edit Bid Parameters', desc: 'Can edit extracted parameters after AI bid analysis' },
+    { key: 'reports:generate-weekly', label: 'Generate Weekly Report', desc: 'Can press "Generate now" on the Reports page' },
+  ];
+  const PERM_COLORS: Record<string, string> = {
+    create: '#3b82f6', edit: '#f59e0b', delete: '#ef4444', view: '#10b981',
+    download: '#06b6d4', upload: '#8b5cf6', approve: '#ec4899', archive: '#6b7280',
+  };
 
   //  Derived
   const filtered = users.filter(u => {
@@ -75,7 +89,17 @@ export default function UserManagement() {
   const paginatedUsers = filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 
   const selectedRole    = roles.find(r => r.id === form.roleId);
+  const rolePermissions = selectedRole?.permissions.filter(p => !p.startsWith('tab:')) || [];
+  const roleTabs        = selectedRole?.permissions.filter(p => p.startsWith('tab:')) || [];
+
+  // effective permissions shown in the tab (custom if set, else role defaults)
+  // A Manager gets the two special permissions by default, so show them as on (and keep them when a custom list is saved).
+  const effectivePerms: string[] = customPerms !== null
+    ? customPerms
+    : [...(selectedRole?.permissions || []), ...(selectedRole?.id === 'MANAGER' ? ['show:assign-column', 'bid:edit-parameters'] : [])];
   const activeCount     = users.filter(u => u.isActive).length;
+  const permLabel = (p: string) => p.startsWith('tab:') ? (menuItems.find(m => m.id === p.slice(4))?.label.trim() || p) : (SPECIAL_PERMS.find(s => s.key === p)?.label || p);
+  const depWarnings = missingDeps(effectivePerms);
 
   //  Handlers 
   function openAdd() {
@@ -83,6 +107,7 @@ export default function UserManagement() {
     setForm({ username: '', fullName: '', email: '', phone: '', roleId: roles[0]?.id || '', isActive: true, password: '' });
     setGlobalAccess(true);
     setAllowedFirms([]);
+    setCustomPerms(null);
     setModalTab('profile');
     setShowPwd(false);
     setShowModal(true);
@@ -94,10 +119,24 @@ export default function UserManagement() {
     const ga = user.globalAccess !== false;
     setGlobalAccess(ga);
     try { setAllowedFirms(ga ? [] : JSON.parse(user.firmAccess || '[]')); } catch { setAllowedFirms([]); }
+    try {
+      if (user.customPermissions) setCustomPerms(JSON.parse(user.customPermissions));
+      else setCustomPerms(null);
+    } catch { setCustomPerms(null); }
     setModalTab('profile');
     setShowPwd(false);
     setMenuOpen(null);
     setShowModal(true);
+  }
+
+  function togglePerm(perm: string) {
+    const base = customPerms !== null ? customPerms : effectivePerms;
+    if (base.includes(perm)) setCustomPerms(base.filter(p => p !== perm));
+    else setCustomPerms([...base, perm]);
+  }
+
+  function resetToRoleDefaults() {
+    setCustomPerms(null);
   }
 
   function closeModal() { if (!submitting) setShowModal(false); }
@@ -106,7 +145,8 @@ export default function UserManagement() {
     // Validation -- jump to Profile tab so the user can see the offending field
     const fail = (msg: string) => { setModalTab('profile'); toast.error(msg); };
     if (!form.roleId)                     { fail('Please select an access role'); return; }
-    if (!editing && !form.username.trim()){ fail('Username is required'); return; }
+    if (!form.username.trim())            { fail('Username is required'); return; }
+    if (/\s/.test(form.username.trim()))  { fail('Username cannot contain spaces'); return; }
     if (!form.fullName.trim())            { fail('Full Name is required'); return; }
     if (!form.email.trim())               { fail('Email is required'); return; }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) { fail('Enter a valid email address'); return; }
@@ -118,9 +158,11 @@ export default function UserManagement() {
       const accessPayload = {
         globalAccess,
         firmAccess: globalAccess ? null : allowedFirms,
+        customPermissions: customPerms,
       };
       if (editing) {
         const res = await axios.put(`/api/users/${editing.id}`, {
+          username: form.username.trim(),
           fullName: form.fullName.trim(),
           email: form.email.trim(),
           roleCode: form.roleId,
@@ -173,6 +215,7 @@ export default function UserManagement() {
 
   const TABS: { id: ModalTab; label: string; count?: number }[] = [
     { id: 'profile',  label: 'Profile' },
+    { id: 'features', label: 'Feature Access', count: form.roleId.toUpperCase() === 'ADMIN' ? undefined : effectivePerms.length },
     { id: 'rules',    label: 'Data Rules' },
   ];
 
@@ -473,11 +516,12 @@ export default function UserManagement() {
           ADD / EDIT TEAM MEMBER MODAL
           a-a-a-a-a-a-a-a-a-a-a-a-a-a-a-a-a-a-a-a-a-a-a-a-a-a-a-a-a-a-a-a-a-a-a-a-a-a-a-a-a-a-a-a-a-a-a-a-a-a-a- */}
       {showModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+        // Half-window side panel: full height, half the screen width on desktop (full width on phones).
+        <div className="fixed inset-0 z-50 flex justify-end">
           <div className="fixed inset-0 bg-black/50 backdrop-blur-sm" onClick={closeModal} />
-          <div className={`relative w-full max-w-3xl rounded-2xl shadow-2xl overflow-hidden flex flex-col ${
+          <div className={`animate-drawer-in relative h-full w-full md:w-1/2 md:min-w-[520px] md:rounded-l-2xl shadow-2xl overflow-hidden flex flex-col ${
             darkMode ? 'bg-gray-800' : 'bg-white'
-          }`} style={{ maxHeight: '90vh' }}>
+          }`}>
 
             {/* Modal header */}
             <div className="flex items-start justify-between px-6 pt-6 pb-4 flex-shrink-0">
@@ -561,11 +605,12 @@ export default function UserManagement() {
                       <Users size={14} className={textSecondary} />
                       <input
                         type="text"
+                        name="team-member-username"
+                        autoComplete="off"
                         placeholder="e.g. john_doe"
                         value={form.username}
                         onChange={e => setForm(p => ({ ...p, username: e.target.value }))}
-                        disabled={!!editing}
-                        className={`${fieldInput} disabled:opacity-50`}
+                        className={fieldInput}
                       />
                     </div>
                   </div>
@@ -600,6 +645,8 @@ export default function UserManagement() {
                         <Phone size={14} className={textSecondary} />
                         <input
                           type="tel"
+                          name="team-member-phone"
+                          autoComplete="off"
                           placeholder="+91 98765..."
                           value={form.phone}
                           onChange={e => setForm(p => ({ ...p, phone: e.target.value }))}
@@ -615,6 +662,8 @@ export default function UserManagement() {
                       <Lock size={14} className={textSecondary} />
                       <input
                         type={showPwd ? 'text' : 'password'}
+                        name="team-member-password"
+                        autoComplete="new-password"
                         placeholder="--------"
                         value={form.password}
                         onChange={e => setForm(p => ({ ...p, password: e.target.value }))}
@@ -625,6 +674,178 @@ export default function UserManagement() {
                       </button>
                     </div>
                   </div>
+                </div>
+              )}
+
+              {/*  Feature Access Tab  */}
+              {modalTab === 'features' && (
+                <div className="space-y-4">
+                  {/* Header row */}
+                  <div className="flex items-center justify-between">
+                    <div className={`flex items-start gap-2 p-3 rounded-xl border flex-1 mr-3 ${
+                      darkMode ? 'bg-blue-900/20 border-blue-800/40 text-blue-300' : 'bg-blue-50 border-blue-100 text-blue-700'
+                    }`}>
+                      <Shield size={14} className="flex-shrink-0 mt-0.5" />
+                      <p className="text-xs leading-relaxed">
+                        {customPerms !== null
+                          ? <><strong>Custom permissions</strong> are active for this user.</>
+                          : <>Using <strong>{selectedRole?.name || 'role'}</strong> default permissions. Toggle below to override.</>}
+                      </p>
+                    </div>
+                    {customPerms !== null && (
+                      <button
+                        type="button"
+                        onClick={resetToRoleDefaults}
+                        className={`flex-shrink-0 text-xs px-3 py-2 rounded-lg border transition ${
+                          darkMode ? 'border-gray-600 text-gray-400 hover:bg-gray-700' : 'border-gray-300 text-gray-500 hover:bg-gray-50'
+                        }`}
+                      >
+                        Reset to Role
+                      </button>
+                    )}
+                  </div>
+
+                  {form.roleId.toUpperCase() === 'ADMIN' || form.roleId.toUpperCase() === 'ADMINISTRATOR' ? (
+                    <div className={`p-6 rounded-2xl border text-center ${darkMode ? 'border-emerald-800/40 bg-emerald-900/10' : 'border-emerald-100 bg-emerald-50'}`}>
+                      <Check size={32} className="mx-auto mb-2 text-emerald-500" />
+                      <p className="font-bold text-emerald-600">Full Access</p>
+                      <p className={`text-xs mt-1 ${textSecondary}`}>Administrator has unrestricted access to all features.</p>
+                    </div>
+                  ) : (
+                    <div className="space-y-4">
+                      {/* Permissions that are on but need another one that is off */}
+                      {depWarnings.length > 0 && (
+                        <div className={`rounded-2xl border p-3.5 ${darkMode ? 'border-amber-700/50 bg-amber-900/15' : 'border-amber-200 bg-amber-50'}`}>
+                          <p className={`text-xs font-bold mb-2 ${darkMode ? 'text-amber-300' : 'text-amber-700'}`}>Some permissions will not work fully</p>
+                          <div className="space-y-2">
+                            {depWarnings.map(w => (
+                              <div key={w.perm} className="flex items-start justify-between gap-3">
+                                <p className={`text-[11px] leading-snug ${darkMode ? 'text-amber-200/90' : 'text-amber-800'}`}>
+                                  <b>{permLabel(w.perm)}</b> also needs <b>{w.needsAny.map(permLabel).join(' or ')}</b>. {w.reason}
+                                </p>
+                                <button type="button" onClick={() => setCustomPerms([...effectivePerms, w.needsAny[0]])}
+                                  className="flex-shrink-0 text-[11px] font-semibold px-2.5 py-1 rounded-lg bg-amber-500 text-white hover:bg-amber-600">
+                                  Add {permLabel(w.needsAny[0])}
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                      {/* Action Permissions — interactive toggles */}
+                      <div className={`rounded-2xl border overflow-hidden ${darkMode ? 'border-gray-700' : 'border-gray-200'}`}>
+                        <div className={`px-4 py-2.5 border-b flex items-center justify-between ${darkMode ? 'bg-gray-700/50 border-gray-700' : 'bg-gray-50 border-gray-200'}`}>
+                          <p className={`text-xs font-bold uppercase tracking-wider ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>Action Permissions <span className="normal-case font-medium opacity-70" title="Each one hides its buttons: Create (Add/New), Edit, Delete, View (preview), Download (files and exports), Upload, Approve (Approve/Reject), Archive.">(hides the matching buttons)</span></p>
+                          <div className="flex gap-2">
+                            <button type="button" onClick={() => setCustomPerms(p => {
+                              const tabs = (p ?? effectivePerms).filter(x => x.startsWith('tab:'));
+                              return [...ALL_ACTION_PERMS, ...tabs];
+                            })} className="text-xs text-blue-500 hover:text-blue-600 font-medium">All</button>
+                            <span className={`text-xs ${textSecondary}`}>·</span>
+                            <button type="button" onClick={() => setCustomPerms(p => (p ?? effectivePerms).filter(x => x.startsWith('tab:')))}
+                              className={`text-xs font-medium ${textSecondary} hover:text-red-500`}>None</button>
+                          </div>
+                        </div>
+                        <div className="p-3 flex flex-wrap gap-2">
+                          {ALL_ACTION_PERMS.map(perm => {
+                            const active = effectivePerms.includes(perm);
+                            return (
+                              <button
+                                key={perm}
+                                type="button"
+                                onClick={() => togglePerm(perm)}
+                                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all ${
+                                  active
+                                    ? 'text-white border-transparent'
+                                    : darkMode ? 'bg-gray-800 border-gray-700 text-gray-500' : 'bg-white border-gray-200 text-gray-400'
+                                }`}
+                                style={active ? { backgroundColor: PERM_COLORS[perm] } : undefined}
+                              >
+                                {active ? <Check size={11} /> : <X size={11} />}
+                                {perm.charAt(0).toUpperCase() + perm.slice(1)}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* Module / Tab Access — interactive toggles */}
+                      <div className={`rounded-2xl border overflow-hidden ${darkMode ? 'border-gray-700' : 'border-gray-200'}`}>
+                        <div className={`px-4 py-2.5 border-b flex items-center justify-between ${darkMode ? 'bg-gray-700/50 border-gray-700' : 'bg-gray-50 border-gray-200'}`}>
+                          <p className={`text-xs font-bold uppercase tracking-wider ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>Module Access</p>
+                          <div className="flex gap-2">
+                            <button type="button" onClick={() => setCustomPerms(p => {
+                              const actions = (p ?? effectivePerms).filter(x => !x.startsWith('tab:'));
+                              return [...actions, ...menuItems.map(m => `tab:${m.id}`)];
+                            })} className="text-xs text-blue-500 hover:text-blue-600 font-medium">All</button>
+                            <span className={`text-xs ${textSecondary}`}>·</span>
+                            <button type="button" onClick={() => setCustomPerms(p => (p ?? effectivePerms).filter(x => !x.startsWith('tab:')))}
+                              className={`text-xs font-medium ${textSecondary} hover:text-red-500`}>None</button>
+                          </div>
+                        </div>
+                        <div className="p-3 flex flex-wrap gap-2">
+                          {menuItems.map(item => {
+                            const permKey = `tab:${item.id}`;
+                            const active = effectivePerms.includes(permKey);
+                            const dep = PERM_DEPS.find(d => d.perm === permKey);
+                            const unmet = active && !!dep && !dep.needsAny.some(n => effectivePerms.includes(n));
+                            return (
+                              <button
+                                key={item.id}
+                                type="button"
+                                title={dep ? `Needs ${dep.needsAny.map(permLabel).join(' or ')}: ${dep.reason}` : undefined}
+                                onClick={() => togglePerm(permKey)}
+                                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all ${
+                                  active
+                                    ? 'bg-indigo-500 text-white border-transparent'
+                                    : darkMode ? 'bg-gray-800 border-gray-700 text-gray-500' : 'bg-white border-gray-200 text-gray-400'
+                                }`}
+                              >
+                                {active ? <Check size={11} /> : <X size={11} />}
+                                {item.label}
+                                {dep && <span className={`text-[10px] font-medium ${unmet ? 'text-amber-200' : 'opacity-70'}`}>{unmet ? '⚠ needs ' : '· needs '}{dep.needsAny.map(permLabel).join('/')}</span>}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* Special Column Visibility */}
+                      <div className={`rounded-2xl border overflow-hidden ${darkMode ? 'border-gray-700' : 'border-gray-200'}`}>
+                        <div className={`px-4 py-2.5 border-b ${darkMode ? 'bg-gray-700/50 border-gray-700' : 'bg-gray-50 border-gray-200'}`}>
+                          <p className={`text-xs font-bold uppercase tracking-wider ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>Column Visibility</p>
+                          <p className={`text-[11px] mt-0.5 ${darkMode ? 'text-gray-500' : 'text-gray-400'}`}>Show or hide specific columns for this user</p>
+                        </div>
+                        <div className="p-3 space-y-2">
+                          {SPECIAL_PERMS.map(sp => {
+                            const active = effectivePerms.includes(sp.key);
+                            return (
+                              <div key={sp.key} className={`flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl border transition ${
+                                active
+                                  ? darkMode ? 'border-violet-700 bg-violet-900/20' : 'border-violet-200 bg-violet-50'
+                                  : darkMode ? 'border-gray-700 bg-gray-800/40' : 'border-gray-200 bg-white'
+                              }`}>
+                                <div className="min-w-0">
+                                  <p className={`text-xs font-semibold ${active ? (darkMode ? 'text-violet-300' : 'text-violet-700') : textPrimary}`}>{sp.label}</p>
+                                  <p className={`text-[11px] mt-0.5 ${textSecondary}`}>{sp.desc}</p>
+                                  {(() => { const d = PERM_DEPS.find(x => x.perm === sp.key); return d ? <p className={`text-[10px] mt-0.5 ${active && !d.needsAny.some(n => effectivePerms.includes(n)) ? 'text-amber-500 font-semibold' : textSecondary}`}>Needs {d.needsAny.map(permLabel).join(' or ')} module access</p> : null })()}
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => togglePerm(sp.key)}
+                                  className={`w-10 h-5 rounded-full flex-shrink-0 flex items-center p-0.5 transition-colors ${
+                                    active ? 'bg-violet-500' : darkMode ? 'bg-gray-600' : 'bg-gray-300'
+                                  }`}
+                                >
+                                  <div className={`w-4 h-4 rounded-full bg-white shadow transition-transform ${active ? 'translate-x-5' : 'translate-x-0'}`} />
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -744,7 +965,7 @@ export default function UserManagement() {
               <div className="flex items-center gap-2">
                 {modalTab !== 'rules' && (
                   <button
-                    onClick={() => setModalTab('rules')}
+                    onClick={() => setModalTab(modalTab === 'profile' ? 'features' : 'rules')}
                     className={`flex items-center gap-1 px-4 py-2.5 rounded-xl text-sm font-medium border transition ${
                       darkMode ? 'border-gray-600 text-gray-300 hover:bg-gray-700' : 'border-gray-200 text-gray-600 hover:bg-gray-50'
                     }`}

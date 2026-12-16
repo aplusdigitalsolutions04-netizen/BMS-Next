@@ -7,6 +7,8 @@ import Badge from '../UI/Badge';
 import { Search, Filter, X, Eye, Download, FileText, Building2, Gavel } from 'lucide-react';
 import toast from 'react-hot-toast';
 import axios from 'axios';
+import { downloadFile, previewFile } from '../../utils/download';
+import { hasPerm } from '../../utils/permissions';
 
 type SearchType = 'all' | 'documents' | 'bids' | 'firms';
 
@@ -312,20 +314,20 @@ export default function AdvancedSearch() {
                     </div>
                   </div>
                   <div className="flex items-center gap-1 flex-shrink-0">
-                    <button
-                      onClick={() => doc.filePath ? window.open(doc.filePath, '_blank') : toast.error('No file uploaded')}
+                    {hasPerm(state, 'view') && <button
+                      onClick={() => doc.filePath ? previewFile(doc.filePath, doc.fileName).catch(e => toast.error(e instanceof Error ? e.message : 'Preview failed')) : toast.error('No file uploaded')}
                       className={`p-2 rounded-lg ${darkMode ? 'hover:bg-gray-700 text-gray-400' : 'hover:bg-gray-100 text-gray-500'}`}
                       title="Preview"
                     >
                       <Eye size={16} />
-                    </button>
-                    <button
-                      onClick={() => doc.filePath ? window.open(`/api/documents/${doc.id}/download`, '_blank') : toast.error('No file uploaded')}
+                    </button>}
+                    {hasPerm(state, 'download') && <button
+                      onClick={() => doc.filePath ? downloadFile(`/api/documents/${doc.id}/download`, doc.fileName || 'download').catch(() => toast.error('Download failed. Please try again.')) : toast.error('No file uploaded')}
                       className={`p-2 rounded-lg ${darkMode ? 'hover:bg-gray-700 text-green-400' : 'hover:bg-green-50 text-green-500'}`}
                       title="Download"
                     >
                       <Download size={16} />
-                    </button>
+                    </button>}
                   </div>
                 </div>
               </div>
@@ -378,13 +380,13 @@ export default function AdvancedSearch() {
                     </div>
                   )}
                 </div>
-                <button
-                  onClick={() => bid.filePath ? window.open(`/api/documents/${bid.id}/download`, '_blank') : toast.error('No file')}
+                {hasPerm(state, 'download') && <button
+                  onClick={() => bid.filePath ? downloadFile(bid.filePath, bid.fileName || 'bid.pdf').catch(() => toast.error('Download failed. Please try again.')) : toast.error('No file')}
                   className={`p-2 rounded-lg flex-shrink-0 ${darkMode ? 'hover:bg-gray-700 text-green-400' : 'hover:bg-green-50 text-green-500'}`}
                   title="Download"
                 >
                   <Download size={16} />
-                </button>
+                </button>}
               </div>
             </div>
           ))}

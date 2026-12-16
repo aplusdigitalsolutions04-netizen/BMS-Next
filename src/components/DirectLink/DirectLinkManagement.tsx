@@ -1,10 +1,9 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import axios from 'axios';
 import {
-  Link2, Plus, Trash2, Pencil, Loader2, ExternalLink, Tag, Check, Filter, X, Download,
-  FileSpreadsheet, Upload,
+  Link2, Plus, Trash2, Pencil, Loader2, ExternalLink, Tag, Check, Filter, X, Download, Search,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { useApp } from '../../store/AppContext';
@@ -13,6 +12,7 @@ import Modal from '../UI/Modal';
 import ConfirmModal from '../UI/ConfirmModal';
 import Pagination from '../UI/Pagination';
 import { State } from 'country-state-city';
+import { hasPerm } from '../../utils/permissions';
 
 const indianStates = State.getStatesOfCountry('IN');
 
@@ -71,6 +71,34 @@ const emptyForm = {
   orderStatus: 'PENDING',
 };
 
+// A half-filled "New Entry" form is kept here so clicking outside the modal (or Cancel / a
+// page switch / refresh) doesn't throw the typed data away -- it's restored next time the
+// form is opened and only cleared on a successful create or an explicit "Discard draft".
+const DRAFT_KEY = 'directLinkNewEntryDraft';
+
+function loadDraft(): typeof emptyForm | null {
+  try {
+    const raw = localStorage.getItem(DRAFT_KEY);
+    return raw ? { ...emptyForm, ...JSON.parse(raw) } : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveDraft(form: typeof emptyForm) {
+  try {
+    const { entryDate, cartingDate, cartingStatus, orderStatus, ...rest } = form;
+    void entryDate; void cartingDate; void cartingStatus; void orderStatus;
+    const hasContent = Object.values(rest).some(v => Array.isArray(v) ? v.length > 0 : String(v).trim() !== '');
+    if (hasContent) localStorage.setItem(DRAFT_KEY, JSON.stringify(form));
+    else localStorage.removeItem(DRAFT_KEY);
+  } catch { /* storage unavailable -- draft just isn't kept */ }
+}
+
+function clearDraft() {
+  try { localStorage.removeItem(DRAFT_KEY); } catch { /* ignore */ }
+}
+
 function formatDate(iso: string) {
   if (!iso) return '';
   return new Date(iso).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
@@ -119,24 +147,17 @@ export default function DirectLinkManagement() {
 
   const [locationTextInput, setLocationTextInput] = useState('');
   const [addingLocationInline, setAddingLocationInline] = useState(false);
-  const [locationToDelete, setLocationToDelete] = useState<CategoryOption | null>(null);
 
   const [entryToDelete, setEntryToDelete] = useState<DirectLinkEntry | null>(null);
+
+  const [searchQuery, setSearchQuery] = useState('');
+  const [hasDraft, setHasDraft] = useState(false);
 
   const [filterCategory, setFilterCategory] = useState('');
   const [filterClient, setFilterClient] = useState('');
   const [filterLocation, setFilterLocation] = useState('');
   const [filterDateFrom, setFilterDateFrom] = useState('');
   const [filterDateTo, setFilterDateTo] = useState('');
-  const [showExportModal, setShowExportModal] = useState(false);
-  const [exportScope, setExportScope] = useState<'all' | 'client'>('all');
-  const [exportClientCode, setExportClientCode] = useState('');
-
-  const [showImportModal, setShowImportModal] = useState(false);
-  const [importFile, setImportFile] = useState<File | null>(null);
-  const [importing, setImporting] = useState(false);
-  const [importResults, setImportResults] = useState<{ row: number; product: string; ok: boolean; msg: string }[]>([]);
-  const importInputRef = useRef<HTMLInputElement | null>(null);
 
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
@@ -154,11 +175,19 @@ export default function DirectLinkManagement() {
   // Background auto-refresh every 5s so an entry added/edited by another user shows up
   // here without a manual reload -- silent (isPoll) so it never flashes the loading state.
   useEffect(() => {
-    const id = setInterval(() => fetchEntries(true), 5000);
+    const id = setInterval(() => { if (!document.hidden) fetchEntries(true); }, 5000);
     return () => clearInterval(id);
   }, []);
 
-  useEffect(() => { setCurrentPage(1); }, [filterCategory, filterClient, filterLocation, filterDateFrom, filterDateTo, pageSize]);
+  useEffect(() => { setCurrentPage(1); }, [searchQuery, filterCategory, filterClient, filterLocation, filterDateFrom, filterDateTo, pageSize]);
+
+  // Auto-save the new-entry form as it's typed (not while editing an existing entry).
+  useEffect(() => {
+    if (showForm && !editingId) {
+      saveDraft(form);
+      setHasDraft(!!loadDraft());
+    }
+  }, [form, showForm, editingId]);
 
   async function fetchEntries(isPoll = false) {
     if (!isPoll) setLoading(true);
@@ -207,8 +236,23 @@ export default function DirectLinkManagement() {
 
   function openCreate() {
     setEditingId(null);
-    setForm({ ...emptyForm });
+    const draft = loadDraft();
+    if (draft) {
+      setForm(draft);
+      setHasDraft(true);
+      toast('Draft restored - your earlier unsaved entry', { icon: '📝' });
+    } else {
+      setForm({ ...emptyForm });
+      setHasDraft(false);
+    }
     setShowForm(true);
+  }
+
+  function discardDraft() {
+    clearDraft();
+    setHasDraft(false);
+    setForm({ ...emptyForm });
+    toast.success('Draft discarded');
   }
 
   function openEdit(entry: DirectLinkEntry) {
@@ -269,6 +313,8 @@ export default function DirectLinkManagement() {
         toast.success('Entry updated');
       } else {
         await axios.post('/api/direct-links', payload);
+        clearDraft();
+        setHasDraft(false);
         toast.success('Entry created');
       }
       setShowForm(false);
@@ -395,12 +441,7 @@ export default function DirectLinkManagement() {
     }));
   }
 
-  // Deletes a location everywhere (not just untagging it from the entry being edited) --
-  // confirmed first since it's easy to reach for while actually just meaning "remove this tag
-  // from my entry" and accidentally wipe the location out of every other entry too.
-  async function confirmDeleteLocation() {
-    if (!locationToDelete) return;
-    const code = locationToDelete.code;
+  async function deleteLocation(code: string) {
     try {
       await axios.delete(`/api/master/LOCATION/${code}`);
       setLocations(prev => prev.filter(l => l.code !== code));
@@ -408,8 +449,6 @@ export default function DirectLinkManagement() {
       toast.success('Location removed');
     } catch {
       toast.error('Failed to remove location');
-    } finally {
-      setLocationToDelete(null);
     }
   }
 
@@ -417,7 +456,18 @@ export default function DirectLinkManagement() {
   const clientName = (code: string | null) => clients.find(c => c.code === code)?.value || '--';
   const firmName = (id: string | null) => firms.find(f => f.id === id)?.name || '--';
 
+  const searchTerm = searchQuery.trim().toLowerCase();
   const filteredEntries = entries.filter(entry => {
+    if (searchTerm) {
+      const haystack = [
+        entry.catalogId,
+        entry.firm, firmName(entry.firmId) === '--' ? '' : firmName(entry.firmId),
+        entry.client, clientName(entry.clientCode) === '--' ? '' : clientName(entry.clientCode),
+        entry.productName,
+        entry.link,
+      ].filter(Boolean).join(' ').toLowerCase();
+      if (!haystack.includes(searchTerm)) return false;
+    }
     if (filterCategory && entry.itemCategoryCode !== filterCategory) return false;
     if (filterClient && entry.clientCode !== filterClient) return false;
     if (filterLocation && !parseTaggedLocations(entry.taggedLocations).includes(filterLocation)) return false;
@@ -428,8 +478,10 @@ export default function DirectLinkManagement() {
 
   const paginatedEntries = filteredEntries.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 
-  function buildExportRows(rowsIn: DirectLinkEntry[]) {
-    return rowsIn.map(entry => ({
+  function exportToExcel() {
+    if (filteredEntries.length === 0) { toast.error('No entries to export'); return; }
+
+    const rows = filteredEntries.map(entry => ({
       'Entry Date': entry.entryDate ? entry.entryDate.slice(0, 10) : '',
       'Product Name': entry.productName,
       'Link': entry.link || '',
@@ -450,221 +502,16 @@ export default function DirectLinkManagement() {
       'Order Status': entry.orderStatus || '',
       'Created By': entry.createdBy || '',
     }));
-  }
 
-  // Opens the "download all or a specific client" choice instead of exporting straight
-  // away -- exporting used to silently follow whatever the client filter happened to be
-  // left on, which was easy to get wrong (export "all" while a stale client filter was
-  // still active, or forget to filter and get everyone's data mixed together).
-  function openExportModal() {
-    if (filteredEntries.length === 0) { toast.error('No entries to export'); return; }
-    setExportScope('all');
-    setExportClientCode(filterClient || '');
-    setShowExportModal(true);
-  }
-
-  function runExport() {
-    let rowsToExport: DirectLinkEntry[];
-    let filenameSuffix: string;
-
-    if (exportScope === 'client') {
-      if (!exportClientCode) { toast.error('Please select a client'); return; }
-      rowsToExport = entries.filter(e => e.clientCode === exportClientCode);
-      if (rowsToExport.length === 0) { toast.error('No entries found for this client'); return; }
-      const name = clientName(exportClientCode).replace(/[^\w.\- ]/g, '_');
-      filenameSuffix = `-${name}`;
-    } else {
-      rowsToExport = filteredEntries;
-      filenameSuffix = '';
-    }
-
-    const worksheet = XLSX.utils.json_to_sheet(buildExportRows(rowsToExport));
+    const worksheet = XLSX.utils.json_to_sheet(rows);
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, 'Direct Link');
-    XLSX.writeFile(workbook, `direct-link-entries${filenameSuffix}-${todayStr()}.xlsx`);
-    setShowExportModal(false);
+    XLSX.writeFile(workbook, `direct-link-entries-${todayStr()}.xlsx`);
   }
 
-  // The template's headers match buildExportRows exactly (minus "Created By", which is set
-  // automatically) so a round-tripped export can be re-imported without editing column names.
-  function downloadImportTemplate() {
-    const sampleRow = {
-      'Entry Date': todayStr(),
-      'Product Name': 'Office Chair',
-      'Link': 'https://example.com/product',
-      'Catalog ID': 'CAT-12345',
-      'Category': 'Furniture',
-      'Max Available Qty': 100,
-      'Min Consignee Qty': 1,
-      'MRP': 5000,
-      'Offer Price': 4200,
-      'Firm': firms[0]?.name || '',
-      'Seller Location': 'Mumbai',
-      'Tagged Locations': 'Maharashtra, Gujarat',
-      'Client': 'ABC Corp',
-      'Carting Status': 'No',
-      'Carting Date': todayStr(),
-      'Order Status': 'PENDING',
-    };
-    const worksheet = XLSX.utils.json_to_sheet([sampleRow]);
-    worksheet['!cols'] = Object.keys(sampleRow).map(k => ({ wch: Math.max(k.length, 16) }));
-    const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, worksheet, 'Direct Link');
-    XLSX.writeFile(workbook, 'direct-link-import-template.xlsx');
-  }
-
-  function openImportModal() {
-    setImportFile(null);
-    setImportResults([]);
-    if (importInputRef.current) importInputRef.current.value = '';
-    setShowImportModal(true);
-  }
-
-  // Category/Client/Tagged-Location cells are free text -- matched case-insensitively against
-  // the existing master list, or created on the fly (same as the "+Add" buttons in the form)
-  // when a row names one that doesn't exist yet. Cached locally per import run so the same new
-  // name across several rows only gets created once instead of racing duplicate creates.
-  //
-  // The create endpoint is an upsert BY CODE (see sp_masterdata_upsert) -- if the sanitized
-  // code we generate happens to collide with a different existing name (e.g. "ABC Corp." and
-  // "ABC Corp" both sanitize to "ABC_CORP"), posting it would silently rename that unrelated
-  // entry instead of failing. So on a create failure we fetch whatever now owns that code and
-  // only reuse it if it's genuinely the same name; otherwise we disambiguate and retry, and if
-  // that can't be resolved at all we throw (the caller reports it as a failed row) rather than
-  // silently pretending it worked.
-  async function resolveMasterCode(
-    group: 'ITEM_CATEGORY' | 'CLIENT' | 'LOCATION',
-    name: string,
-    cache: Map<string, string>
-  ): Promise<string | null> {
-    const trimmed = name.trim();
-    if (!trimmed) return null;
-    const existing = cache.get(trimmed.toLowerCase());
-    if (existing) return existing;
-
-    let code = trimmed.toUpperCase().replace(/\s+/g, '_').replace(/[^A-Z0-9_]/g, '') || `X${Date.now()}`;
-    for (let attempt = 0; attempt < 5; attempt++) {
-      try {
-        await axios.post(`/api/master/${group}`, { code, value: trimmed });
-        cache.set(trimmed.toLowerCase(), code);
-        return code;
-      } catch {
-        // Creation failed -- find out whether it's because this exact name already exists
-        // under this code (safe to reuse) or a different name owns it (a real collision).
-        try {
-          const res = await axios.get(`/api/master/${code}`);
-          const existingValue = String(res.data?.value ?? '').trim().toLowerCase();
-          if (existingValue === trimmed.toLowerCase()) {
-            cache.set(trimmed.toLowerCase(), code);
-            return code;
-          }
-        } catch {
-          // Couldn't even confirm what's there -- fall through to retry with a different code
-          // rather than guessing.
-        }
-        code = `${code}_${attempt + 2}`;
-      }
-    }
-    throw new Error(`Could not create "${trimmed}" -- try adding it manually first`);
-  }
-
-  function cellToDateStr(v: unknown): string {
-    if (v instanceof Date) return v.toISOString().slice(0, 10);
-    return String(v ?? '').trim();
-  }
-
-  async function runImport() {
-    if (!importFile) { toast.error('Choose an Excel file first'); return; }
-    setImporting(true);
-    setImportResults([]);
-    try {
-      const buffer = await importFile.arrayBuffer();
-      const workbook = XLSX.read(buffer, { type: 'array', cellDates: true });
-      const sheet = workbook.Sheets[workbook.SheetNames[0]];
-      const rows: Record<string, unknown>[] = XLSX.utils.sheet_to_json(sheet, { defval: '' });
-      if (rows.length === 0) { toast.error('No rows found in this file'); setImporting(false); return; }
-
-      const categoryCache = new Map(categories.map(c => [c.value.toLowerCase(), c.code]));
-      const clientCache = new Map(clients.map(c => [c.value.toLowerCase(), c.code]));
-      const locationCache = new Map(locations.map(l => [l.value.toLowerCase(), l.code]));
-
-      const results: { row: number; product: string; ok: boolean; msg: string }[] = [];
-      for (let i = 0; i < rows.length; i++) {
-        const r = rows[i];
-        const get = (key: string) => String(r[key] ?? '').trim();
-        const rowNum = i + 2; // header is row 1
-        const productName = get('Product Name');
-        if (!productName) {
-          results.push({ row: rowNum, product: '(blank)', ok: false, msg: 'Product Name is required' });
-          setImportResults([...results]);
-          continue;
-        }
-        try {
-          const categoryNameVal = get('Category');
-          const itemCategoryCode = categoryNameVal ? await resolveMasterCode('ITEM_CATEGORY', categoryNameVal, categoryCache) : null;
-
-          const clientNameVal = get('Client');
-          const clientCode = clientNameVal ? await resolveMasterCode('CLIENT', clientNameVal, clientCache) : null;
-
-          const taggedNames = get('Tagged Locations').split(',').map(s => s.trim()).filter(Boolean);
-          const taggedLocations: string[] = [];
-          for (const name of taggedNames) {
-            const code = await resolveMasterCode('LOCATION', name, locationCache);
-            if (code) taggedLocations.push(code);
-          }
-
-          const firmNameVal = get('Firm');
-          const matchedFirm = firmNameVal ? firms.find(f => f.name.toLowerCase() === firmNameVal.toLowerCase()) : null;
-          const cartingStatusVal = get('Carting Status').toLowerCase();
-
-          const payload = {
-            entryDate: cellToDateStr(r['Entry Date']) || todayStr(),
-            productName,
-            link: get('Link'),
-            catalogId: get('Catalog ID'),
-            itemCategoryCode,
-            maxAvailableQty: get('Max Available Qty') ? parseInt(get('Max Available Qty'), 10) : null,
-            minConsigneeQty: get('Min Consignee Qty') ? parseInt(get('Min Consignee Qty'), 10) : null,
-            mrp: get('MRP') ? parseFloat(get('MRP')) : null,
-            offerPrice: get('Offer Price') ? parseFloat(get('Offer Price')) : null,
-            firm: matchedFirm ? matchedFirm.name : firmNameVal,
-            firmId: matchedFirm ? matchedFirm.id : null,
-            sellerLocation: get('Seller Location'),
-            taggedLocations,
-            client: clientNameVal,
-            clientCode,
-            cartingStatus: cartingStatusVal === 'yes' || cartingStatusVal === 'true' || cartingStatusVal === '1',
-            cartingDate: cellToDateStr(r['Carting Date']) || todayStr(),
-            orderStatus: get('Order Status') || 'PENDING',
-            createdBy: state.currentUser?.fullName || state.currentUser?.username || 'System',
-          };
-
-          await axios.post('/api/direct-links', payload);
-          results.push({ row: rowNum, product: productName, ok: true, msg: 'Imported' });
-        } catch (e) {
-          const msg = axios.isAxiosError(e) && e.response?.data?.error
-            ? e.response.data.error
-            : (e instanceof Error ? e.message : 'Import failed');
-          results.push({ row: rowNum, product: productName, ok: false, msg });
-        }
-        setImportResults([...results]);
-      }
-
-      await Promise.all([fetchCategories(), fetchClients(), fetchLocations()]);
-      await fetchEntries();
-
-      const failed = results.filter(r => !r.ok).length;
-      if (failed === 0) toast.success(`${rows.length} entries imported`);
-      else toast.error(`${failed} of ${rows.length} rows failed -- see details below`);
-    } catch {
-      toast.error('Failed to read the Excel file');
-    } finally {
-      setImporting(false);
-    }
-  }
-
-  const hasActiveFilters = !!(filterCategory || filterClient || filterLocation || filterDateFrom || filterDateTo);
+  const hasActiveFilters = !!(searchTerm || filterCategory || filterClient || filterLocation || filterDateFrom || filterDateTo);
   function clearFilters() {
+    setSearchQuery('');
     setFilterCategory('');
     setFilterClient('');
     setFilterLocation('');
@@ -684,40 +531,42 @@ export default function DirectLinkManagement() {
           </h2>
           <p className={`text-sm ${textSecondary}`}>Track product listings with pricing and availability</p>
         </div>
-        <div className="flex items-center gap-2 flex-wrap">
-          <button
-            onClick={downloadImportTemplate}
-            title="Download an Excel template with the expected columns"
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium border transition ${
-              darkMode ? 'border-gray-600 text-gray-300 hover:bg-gray-700' : 'border-gray-200 text-gray-600 hover:bg-gray-50'
-            }`}
-          >
-            <FileSpreadsheet size={17} /> Template
-          </button>
-          <button
-            onClick={openImportModal}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium border transition ${
-              darkMode ? 'border-gray-600 text-gray-300 hover:bg-gray-700' : 'border-gray-200 text-gray-600 hover:bg-gray-50'
-            }`}
-          >
-            <Upload size={17} /> Import from Excel
-          </button>
-          <button
-            onClick={openExportModal}
+        <div className="flex items-center gap-2">
+          {hasPerm(state, 'download') && <button
+            onClick={exportToExcel}
             className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium border transition ${
               darkMode ? 'border-gray-600 text-gray-300 hover:bg-gray-700' : 'border-gray-200 text-gray-600 hover:bg-gray-50'
             }`}
           >
             <Download size={17} /> Export to Excel
-          </button>
-          <button
+          </button>}
+          {hasPerm(state, 'create') && <button
             onClick={openCreate}
             className="flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-xl text-sm font-medium hover:shadow-lg hover:shadow-blue-500/25 transition"
           >
             <Plus size={17} /> New Entry
-          </button>
+          </button>}
         </div>
       </div>
+
+      {!loading && entries.length > 0 && (
+        <div className="relative">
+          <Search size={16} className={`absolute left-3.5 top-1/2 -translate-y-1/2 ${textSecondary}`} />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={e => setSearchQuery(e.target.value)}
+            placeholder="Search by Catalog ID, Firm, Client, Product or Link..."
+            className={`${inputClass} pl-10 pr-10`}
+          />
+          {searchQuery && (
+            <button onClick={() => setSearchQuery('')} title="Clear search"
+              className={`absolute right-3 top-1/2 -translate-y-1/2 p-1 rounded-lg ${textSecondary} hover:opacity-70`}>
+              <X size={15} />
+            </button>
+          )}
+        </div>
+      )}
 
       {!loading && entries.length > 0 && (
         <div className={`${cardBg} rounded-2xl border p-4 flex flex-wrap items-end gap-3`}>
@@ -792,29 +641,29 @@ export default function DirectLinkManagement() {
             </thead>
             <tbody>
               {paginatedEntries.map((entry, idx) => (
-                <tr key={entry.id} className={`h-14 border-t ${darkMode ? 'border-gray-700 hover:bg-gray-700/30' : 'border-gray-100 hover:bg-blue-50/40'}`}>
+                <tr key={entry.id} className={`border-t ${darkMode ? 'border-gray-700 hover:bg-gray-700/30' : 'border-gray-100 hover:bg-blue-50/40'}`}>
                   <td className={`px-4 py-3 font-medium ${textSecondary}`}>{(currentPage - 1) * pageSize + idx + 1}</td>
                   <td className={`px-4 py-3 whitespace-nowrap ${textSecondary}`}>{formatDate(entry.entryDate)}</td>
                   <td className={`px-4 py-3 font-semibold ${textPrimary}`}>
-                    <div className="flex items-center gap-1.5 max-w-[180px]">
-                      <span className="truncate" title={entry.productName}>{entry.productName}</span>
+                    <div className="flex items-center gap-1.5">
+                      {entry.productName}
                       {entry.link && (
-                        <a href={entry.link} target="_blank" rel="noreferrer" className="text-blue-500 hover:text-blue-600 flex-shrink-0">
+                        <a href={entry.link} target="_blank" rel="noreferrer" className="text-blue-500 hover:text-blue-600">
                           <ExternalLink size={13} />
                         </a>
                       )}
                     </div>
                   </td>
-                  <td className={`px-4 py-3 truncate max-w-[120px] ${textSecondary}`} title={entry.catalogId || ''}>{entry.catalogId || '--'}</td>
-                  <td className={`px-4 py-3 truncate max-w-[120px] ${textSecondary}`}>{categoryName(entry.itemCategoryCode)}</td>
-                  <td className={`px-4 py-3 truncate max-w-[140px] ${textSecondary}`} title={entry.firmId ? firmName(entry.firmId) : (entry.firm || '')}>{entry.firmId ? firmName(entry.firmId) : (entry.firm || '--')}</td>
-                  <td className={`px-4 py-3 truncate max-w-[140px] ${textSecondary}`} title={entry.clientCode ? clientName(entry.clientCode) : (entry.client || '')}>{entry.clientCode ? clientName(entry.clientCode) : (entry.client || '--')}</td>
-                  <td className={`px-4 py-3 truncate max-w-[140px] ${textSecondary}`} title={entry.sellerLocation || ''}>{entry.sellerLocation || '--'}</td>
+                  <td className={`px-4 py-3 ${textSecondary}`}>{entry.catalogId || '--'}</td>
+                  <td className={`px-4 py-3 ${textSecondary}`}>{categoryName(entry.itemCategoryCode)}</td>
+                  <td className={`px-4 py-3 ${textSecondary}`}>{entry.firmId ? firmName(entry.firmId) : (entry.firm || '--')}</td>
+                  <td className={`px-4 py-3 ${textSecondary}`}>{entry.clientCode ? clientName(entry.clientCode) : (entry.client || '--')}</td>
+                  <td className={`px-4 py-3 ${textSecondary}`}>{entry.sellerLocation || '--'}</td>
                   <td className={`px-4 py-3 ${textSecondary}`}>
                     {parseTaggedLocations(entry.taggedLocations).length === 0 ? '--' : (
-                      <div className="flex flex-nowrap gap-1 max-w-[180px] overflow-x-auto">
+                      <div className="flex flex-wrap gap-1 max-w-[180px] max-h-[52px] overflow-y-auto pr-1">
                         {parseTaggedLocations(entry.taggedLocations).map(code => (
-                          <span key={code} className={`px-1.5 py-0.5 rounded-md text-xs flex-shrink-0 whitespace-nowrap ${darkMode ? 'bg-gray-700 text-gray-300' : 'bg-gray-100 text-gray-600'}`}>
+                          <span key={code} className={`px-1.5 py-0.5 rounded-md text-xs flex-shrink-0 ${darkMode ? 'bg-gray-700 text-gray-300' : 'bg-gray-100 text-gray-600'}`}>
                             {locations.find(l => l.code === code)?.value || code}
                           </span>
                         ))}
@@ -860,10 +709,10 @@ export default function DirectLinkManagement() {
                   </td>
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-1.5">
-                      <button onClick={() => openEdit(entry)} title="Edit"
+                      {hasPerm(state, 'edit') && <button onClick={() => openEdit(entry)} title="Edit"
                         className={`p-1.5 rounded-lg transition ${darkMode ? 'hover:bg-gray-600 text-gray-300' : 'hover:bg-gray-100 text-gray-500'}`}>
                         <Pencil size={14} />
-                      </button>
+                      </button>}
                       <button onClick={() => setEntryToDelete(entry)} title="Delete"
                         className={`p-1.5 rounded-lg transition ${darkMode ? 'hover:bg-red-900/30 text-gray-400 hover:text-red-400' : 'hover:bg-red-50 text-gray-400 hover:text-red-500'}`}>
                         <Trash2 size={14} />
@@ -874,11 +723,6 @@ export default function DirectLinkManagement() {
               ))}
             </tbody>
           </table>
-        </div>
-      )}
-
-      {filteredEntries.length > 0 && (
-        <div className={`${cardBg} rounded-2xl border`}>
           <Pagination
             currentPage={currentPage}
             setCurrentPage={setCurrentPage}
@@ -990,57 +834,37 @@ export default function DirectLinkManagement() {
                 </select>
               </div>
 
-              <div className={`min-h-[44px] flex flex-wrap items-center gap-2 mb-2 max-h-32 overflow-y-auto p-2 rounded-xl border ${darkMode ? 'border-gray-700' : 'border-gray-100'}`}>
-                {addingLocationInline ? (
-                  <span className={`flex items-center gap-1.5 text-xs ${textSecondary}`}>
-                    <Loader2 size={13} className="animate-spin" /> Adding location...
-                  </span>
-                ) : locations.length === 0 && form.taggedLocations.length === 0 ? (
-                  <span className={`text-xs ${textSecondary}`}>No locations yet — type one above or pick a state to add it.</span>
-                ) : (
-                  // A code tagged on this entry whose location was deleted from the master list
-                  // (e.g. by accident, see the confirm dialog below) still needs to show up here
-                  // -- otherwise there'd be no way to see or untag it at all.
-                  [
-                    ...locations,
-                    ...form.taggedLocations
-                      .filter(code => !locations.some(l => l.code === code))
-                      .map(code => ({ code, value: code })),
-                  ].map(l => {
-                    const selected = form.taggedLocations.includes(l.code);
-                    const isOrphaned = !locations.some(loc => loc.code === l.code);
-                    return (
-                      <span
-                        key={l.code}
-                        className={`inline-flex items-center gap-1.5 pl-3 pr-1.5 py-1.5 rounded-full text-xs font-semibold border transition flex-shrink-0 ${
-                          selected
-                            ? 'bg-blue-600 border-blue-600 text-white'
-                            : (darkMode ? 'border-gray-600 text-gray-300' : 'border-gray-200 text-gray-600')
-                        }`}
-                        title={isOrphaned ? 'This location was removed from the master list -- click to untag it' : undefined}
+              <div className={`flex flex-wrap gap-2 mb-2 max-h-32 overflow-y-auto p-1 rounded-xl border ${darkMode ? 'border-gray-700' : 'border-gray-100'}`}>
+                {locations.map(l => {
+                  const selected = form.taggedLocations.includes(l.code);
+                  return (
+                    <span
+                      key={l.code}
+                      className={`inline-flex items-center gap-1.5 pl-3 pr-1.5 py-1.5 rounded-full text-xs font-semibold border transition flex-shrink-0 ${
+                        selected
+                          ? 'bg-blue-600 border-blue-600 text-white'
+                          : (darkMode ? 'border-gray-600 text-gray-300' : 'border-gray-200 text-gray-600')
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => toggleTaggedLocation(l.code)}
+                        className={`flex items-center gap-1 ${!selected && (darkMode ? 'hover:text-white' : 'hover:text-gray-900')}`}
                       >
-                        <button
-                          type="button"
-                          onClick={() => toggleTaggedLocation(l.code)}
-                          className={`flex items-center gap-1 ${!selected && (darkMode ? 'hover:text-white' : 'hover:text-gray-900')}`}
-                        >
-                          {selected && <Check size={11} className="-mt-0.5" />}
-                          {l.value}
-                        </button>
-                        {!isOrphaned && (
-                          <button
-                            type="button"
-                            onClick={() => setLocationToDelete(l)}
-                            title="Delete this location everywhere (not just untag it here)"
-                            className={`rounded-full p-0.5 ${selected ? 'hover:bg-blue-700' : (darkMode ? 'hover:bg-gray-700' : 'hover:bg-gray-200')}`}
-                          >
-                            <X size={11} />
-                          </button>
-                        )}
-                      </span>
-                    );
-                  })
-                )}
+                        {selected && <Check size={11} className="-mt-0.5" />}
+                        {l.value}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => deleteLocation(l.code)}
+                        title="Remove this location permanently"
+                        className={`rounded-full p-0.5 ${selected ? 'hover:bg-blue-700' : (darkMode ? 'hover:bg-gray-700' : 'hover:bg-gray-200')}`}
+                      >
+                        <X size={11} />
+                      </button>
+                    </span>
+                  );
+                })}
               </div>
             </div>
 
@@ -1061,6 +885,13 @@ export default function DirectLinkManagement() {
               </div>
             </div>
           </div>
+
+        {!editingId && hasDraft && (
+          <div className={`mt-5 flex items-center justify-between gap-3 text-xs rounded-xl px-3 py-2 ${darkMode ? 'bg-amber-900/20 text-amber-300' : 'bg-amber-50 text-amber-700'}`}>
+            <span>Draft auto-saved - it stays even if you close this form.</span>
+            <button onClick={discardDraft} disabled={saving} className="font-semibold underline flex-shrink-0">Discard draft</button>
+          </div>
+        )}
 
         <div className="flex gap-3 mt-6">
           <button onClick={() => setShowForm(false)} disabled={saving}
@@ -1135,114 +966,12 @@ export default function DirectLinkManagement() {
         </div>
       </Modal>
 
-      <Modal isOpen={showExportModal} onClose={() => setShowExportModal(false)} title="Export to Excel" size="sm">
-        <div className="space-y-4">
-          <div className="space-y-2">
-            <label className={`flex items-center gap-3 p-3 rounded-xl border cursor-pointer transition ${
-              exportScope === 'all'
-                ? (darkMode ? 'border-blue-600 bg-blue-900/20' : 'border-blue-400 bg-blue-50')
-                : (darkMode ? 'border-gray-700' : 'border-gray-200')
-            }`}>
-              <input type="radio" name="exportScope" checked={exportScope === 'all'} onChange={() => setExportScope('all')} className="accent-blue-600" />
-              <div>
-                <p className={`text-sm font-medium ${textPrimary}`}>All Entries</p>
-                <p className={`text-xs ${textSecondary}`}>
-                  {hasActiveFilters ? `The ${filteredEntries.length} entries matching your current filters` : `All ${entries.length} entries`}
-                </p>
-              </div>
-            </label>
-            <label className={`flex items-center gap-3 p-3 rounded-xl border cursor-pointer transition ${
-              exportScope === 'client'
-                ? (darkMode ? 'border-blue-600 bg-blue-900/20' : 'border-blue-400 bg-blue-50')
-                : (darkMode ? 'border-gray-700' : 'border-gray-200')
-            }`}>
-              <input type="radio" name="exportScope" checked={exportScope === 'client'} onChange={() => setExportScope('client')} className="accent-blue-600" />
-              <div>
-                <p className={`text-sm font-medium ${textPrimary}`}>Specific Client</p>
-                <p className={`text-xs ${textSecondary}`}>Every entry for one client, regardless of other filters</p>
-              </div>
-            </label>
-          </div>
-
-          {exportScope === 'client' && (
-            <div>
-              <label className={labelClass}>Client</label>
-              <select value={exportClientCode} onChange={e => setExportClientCode(e.target.value)} className={inputClass}>
-                <option value="">Select client...</option>
-                {clients.map(c => <option key={c.code} value={c.code}>{c.value}</option>)}
-              </select>
-            </div>
-          )}
-
-          <div className="flex gap-3 pt-1">
-            <button onClick={() => setShowExportModal(false)}
-              className={`flex-1 py-2.5 rounded-xl text-sm font-medium border transition ${darkMode ? 'border-gray-600 text-gray-300 hover:bg-gray-700' : 'border-gray-200 text-gray-600 hover:bg-gray-50'}`}>
-              Cancel
-            </button>
-            <button onClick={runExport}
-              className="flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm font-semibold text-white bg-gradient-to-r from-blue-600 to-indigo-600 hover:shadow-lg transition">
-              <Download size={15} /> Export
-            </button>
-          </div>
-        </div>
-      </Modal>
-
-      <Modal isOpen={showImportModal} onClose={() => { if (!importing) setShowImportModal(false); }} title="Import from Excel" size="sm">
-        <div className="space-y-4">
-          <p className={`text-xs ${textSecondary}`}>
-            Use the <button onClick={downloadImportTemplate} className="underline font-medium">Template</button> to see the expected columns.
-            Category, Client and Tagged Locations are matched by name -- a name that doesn&apos;t exist yet is created automatically, same as the &quot;+ Add&quot; buttons in the form.
-          </p>
-          <div>
-            <label className={labelClass}>Excel File</label>
-            <input
-              ref={importInputRef}
-              type="file"
-              accept=".xlsx,.xls"
-              onChange={e => setImportFile(e.target.files?.[0] || null)}
-              className={`${inputClass} py-2`}
-            />
-          </div>
-
-          {importResults.length > 0 && (
-            <ul className={`text-xs space-y-1 max-h-52 overflow-y-auto rounded-lg p-2 ${darkMode ? 'bg-gray-900/40' : 'bg-gray-50'}`}>
-              {importResults.map((r, i) => (
-                <li key={i} className={r.ok ? (darkMode ? 'text-emerald-400' : 'text-emerald-600') : (darkMode ? 'text-red-400' : 'text-red-600')}>
-                  {r.ok ? '✓' : '✗'} Row {r.row} -- {r.product}: {r.msg}
-                </li>
-              ))}
-            </ul>
-          )}
-
-          <div className="flex gap-3 pt-1">
-            <button onClick={() => setShowImportModal(false)} disabled={importing}
-              className={`flex-1 py-2.5 rounded-xl text-sm font-medium border transition disabled:opacity-40 ${darkMode ? 'border-gray-600 text-gray-300 hover:bg-gray-700' : 'border-gray-200 text-gray-600 hover:bg-gray-50'}`}>
-              {importResults.length > 0 ? 'Close' : 'Cancel'}
-            </button>
-            <button onClick={runImport} disabled={!importFile || importing}
-              className="flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm font-semibold text-white bg-gradient-to-r from-blue-600 to-indigo-600 hover:shadow-lg transition disabled:opacity-50">
-              {importing ? <Loader2 size={15} className="animate-spin" /> : <Upload size={15} />}
-              {importing ? 'Importing...' : 'Import'}
-            </button>
-          </div>
-        </div>
-      </Modal>
-
       <ConfirmModal
         isOpen={!!entryToDelete}
         onClose={() => setEntryToDelete(null)}
         onConfirm={handleDelete}
         title="Delete Entry"
         message={`Delete "${entryToDelete?.productName}"? This cannot be undone.`}
-        isDanger
-      />
-
-      <ConfirmModal
-        isOpen={!!locationToDelete}
-        onClose={() => setLocationToDelete(null)}
-        onConfirm={confirmDeleteLocation}
-        title="Delete Location"
-        message={`Delete "${locationToDelete?.value}" everywhere? This removes it from every entry that has it tagged, not just this one -- to just untag it from this entry, click the location itself instead of the X.`}
         isDanger
       />
     </div>

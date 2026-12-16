@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { requirePerm } from '@/lib/access'
 import { query } from '@/lib/db'
 import { saveUploadedFile, getFirmName } from '@/lib/uploads'
 
@@ -30,14 +31,15 @@ export async function GET(req: NextRequest) {
     }))
 
     return NextResponse.json(templates)
-  } catch (e) {
-    console.error("API error:", e)
+  } catch {
     return NextResponse.json({ error: 'Failed to fetch templates' }, { status: 500 })
   }
 }
 
 export async function POST(req: NextRequest) {
   try {
+    const denied = await requirePerm(req, 'create')
+    if (denied) return denied
     const formData = await req.formData()
     const firmId = formData.get('firmId') as string | null
     const name = formData.get('name') as string

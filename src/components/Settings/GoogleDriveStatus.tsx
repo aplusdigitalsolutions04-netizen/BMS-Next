@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import axios from 'axios';
 import { HardDrive, CheckCircle2, XCircle, PlugZap, LogIn, UploadCloud, AlertTriangle, Loader2 } from 'lucide-react';
 import { useApp } from '../../store/AppContext';
@@ -10,6 +10,7 @@ interface StatusResult {
   folderId?: string;
   folderName?: string;
   error?: string;
+  notOnDrive?: number;
 }
 
 interface MigrateResult {
@@ -34,6 +35,9 @@ export default function GoogleDriveStatus() {
   const innerBg = darkMode ? 'bg-gray-900/40 border-gray-700' : 'bg-gray-50 border-gray-200';
   const textPrimary = darkMode ? 'text-white' : 'text-gray-900';
   const textSecondary = darkMode ? 'text-gray-400' : 'text-gray-500';
+
+  // Check once when the tab opens, so the "not on Drive" count is visible without pressing Test.
+  useEffect(() => { handleTest(); }, []);
 
   async function handleTest() {
     setTesting(true);
@@ -111,6 +115,11 @@ export default function GoogleDriveStatus() {
                 {result.connected ? `Uploads are saving to the "${result.folderName}" Drive folder.` : result.error || 'Could not reach Google Drive.'}
               </p>
               {!result.connected && (
+                <p className={`text-xs mt-2 ${darkMode ? 'text-red-300' : 'text-red-600'}`}>
+                  Until Drive is connected, new uploads are still saved - on this server's own disk - and are marked "Not on Drive".
+                </p>
+              )}
+              {!result.connected && (
                 <button
                   onClick={handleConnect}
                   className="mt-3 inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold text-white bg-red-600 hover:bg-red-700 transition"
@@ -122,6 +131,16 @@ export default function GoogleDriveStatus() {
           </div>
         )}
       </div>
+
+      {!!result?.notOnDrive && (
+        <div className={`rounded-2xl border p-4 flex items-start gap-3 ${darkMode ? 'bg-amber-900/20 border-amber-800/40 text-amber-300' : 'bg-amber-50 border-amber-200 text-amber-800'}`}>
+          <AlertTriangle size={18} className="flex-shrink-0 mt-0.5" />
+          <p className="text-sm">
+            <b>{result.notOnDrive}</b> saved file{result.notOnDrive === 1 ? ' is' : 's are'} only on this server, not in Google Drive.
+            {result.connected ? ' Press "Migrate Existing Files" below to copy them to Drive.' : ' Connect Google Drive first, then press "Migrate Existing Files".'}
+          </p>
+        </div>
+      )}
 
       {/* Migrate existing local files */}
       <div className={`${innerBg} rounded-2xl border p-6`}>

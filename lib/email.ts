@@ -37,68 +37,57 @@ async function getTransporter(): Promise<nodemailer.Transporter | null> {
   }
 }
 
-// The Settings page's "Email Notifications" toggle writes here (masterdata SETTINGS/
-// APP_SETTINGS, see Settings.tsx) -- previously nothing ever read it back, so switching it
-// off had no actual effect. Defaults to enabled when unset, matching the toggle's own default.
-async function emailNotificationsEnabled(): Promise<boolean> {
-  try {
-    const rows = await query<{ metadata: string | null }>(
-      `SELECT metadata FROM masterdata WHERE code = 'APP_SETTINGS' LIMIT 1`
-    )
-    if (!rows[0]?.metadata) return true
-    const settings = JSON.parse(rows[0].metadata)
-    return settings.emailNotifications !== false
-  } catch {
-    return true
-  }
-}
-
 export async function dispatchNotification(
   subject: string,
   message: string,
   uploaderId?: string | null
 ) {
-  if (!(await emailNotificationsEnabled())) return
-
   const t = await getTransporter()
   if (!t) return
 
   try {
-    // Admins/managers, the uploader's own email, and the email template are all independent
-    // lookups -- run them concurrently instead of as sequential round trips.
-    const [admins, uploaderEmail, tmplRows] = await Promise.all([
-      query<{ email: string }>(
-        `SELECT email FROM user WHERE roleCode IN ('ADMIN', 'MANAGER') AND isActive = 1`
-      ),
-      (async (): Promise<string | null> => {
-        if (!uploaderId || uploaderId === 'system') return null
-        // Prefer an exact username match (unique) over fullName (which two active users
-        // could share) -- and only fall back to fullName when it uniquely identifies one
-        // active user, so a notification never goes to the wrong person's inbox.
-        const byUsername = await query<{ email: string }>(
-          `SELECT email FROM user WHERE username = ? AND isActive = 1 LIMIT 1`,
-          [uploaderId]
-        )
-        if (byUsername[0]?.email) return byUsername[0].email
-        const byFullName = await query<{ email: string }>(
-          `SELECT email FROM user WHERE fullName = ? AND isActive = 1`,
-          [uploaderId]
-        )
-        return byFullName.length === 1 ? byFullName[0].email : null
-      })(),
-      query<{ metadata: string }>(
-        `SELECT metadata FROM masterdata WHERE code = 'EMAIL_TEMPLATE' LIMIT 1`
-      ).catch(() => []),
-    ])
+    const admins = await query<{ email: string }>(
+      `SELECT email FROM user WHERE roleCode IN ('ADMIN', 'MANAGER') AND isActive = 1`
+    )
 
     const recipients = new Set(admins.map((a) => a.email))
-    if (uploaderEmail) recipients.add(uploaderEmail)
+
+    if (uploaderId && uploaderId !== 'system') {
+      // A bid can be assigned to several users ("A, B") or to everyone ("All Users").
+      const names = uploaderId.split(',').map((n) => n.trim()).filter(Boolean)
+      if (names.includes('All Users')) {
+        const everyone = await query<{ email: string }>(`SELECT email FROM user WHERE isActive = 1`)
+        everyone.forEach((u) => recipients.add(u.email))
+      } else {
+        for (const name of names) {
+          // Prefer an exact username match (unique) over fullName (which two active users
+          // could share) -- and only fall back to fullName when it uniquely identifies one
+          // active user, so a notification never goes to the wrong person's inbox.
+          const byUsername = await query<{ email: string }>(
+            `SELECT email FROM user WHERE username = ? AND isActive = 1 LIMIT 1`,
+            [name]
+          )
+          if (byUsername[0]?.email) {
+            recipients.add(byUsername[0].email)
+          } else {
+            const byFullName = await query<{ email: string }>(
+              `SELECT email FROM user WHERE fullName = ? AND isActive = 1`,
+              [name]
+            )
+            if (byFullName.length === 1) recipients.add(byFullName[0].email)
+          }
+        }
+      }
+    }
 
     const toEmails = Array.from(recipients).filter(Boolean)
     if (toEmails.length === 0) return
 
     let finalHtml: string | undefined
     try {
+      const tmplRows = await query<{ metadata: string }>(
+        `SELECT metadata FROM masterdata WHERE code = 'EMAIL_TEMPLATE' LIMIT 1`
+      )
       if (tmplRows[0]?.metadata) {
         const rawText = tmplRows[0].metadata.replace(/{{message}}/g, message)
         const parsed = await marked.parse(rawText, { breaks: true })
@@ -130,13 +119,6 @@ export async function sendShareEmail(
   sheetName: string,
   shareLink: string
 ) {
-  // This is a user-initiated action (someone deliberately clicked "Share"), not a background
-  // notification -- so unlike dispatchNotification, silently no-op'ing here would leave the
-  // caller thinking the invite went out when it didn't. Throw instead so the UI can say so.
-  if (!(await emailNotificationsEnabled())) {
-    throw new Error('Email notifications are turned off in Settings -- turn them on to send share invites.')
-  }
-
   const t = await getTransporter()
   if (!t) throw new Error('Email transporter not configured')
 
@@ -222,5 +204,22 @@ export async function sendShareEmail(
   } catch (err) {
     console.error('Error sending share email:', err)
     throw err
+  }
+}
+
+// Email to specific users only (e.g. the people tagged in a bid chat). Never throws: a mail problem must not break
+// the action that triggered it.
+export async function sendEmailToUsers(userIds: string[], subject: string, message: string) {
+  try {
+    if (!userIds.length) return
+    const t = await getTransporter()
+    if (!t) return
+    const ph = userIds.map(() => '?').join(',')
+    const rows = await query<{ email: string }>(`SELECT email FROM user WHERE id IN (${ph}) AND isActive = 1 AND isDeleted = 0`, userIds)
+    const to = Array.from(new Set(rows.map(r => r.email).filter(Boolean)))
+    if (!to.length) return
+    await t.sendMail({ from: `"Aplusdigitalsolutions" <${process.env.SMTP_USER || 'no-reply@portal.local'}>`, to: to.join(', '), subject, text: message })
+  } catch (err) {
+    console.error('sendEmailToUsers failed:', err)
   }
 }

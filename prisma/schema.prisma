@@ -223,6 +223,12 @@ model BidDocument {
   extractedSummary String?  @db.LongText
   offeredProduct   String?  @db.Text
   createdOn        DateTime @default(now())
+  firmId           String?
+  bidEndDate       DateTime?
+  emdAmount        Decimal?  @db.Decimal(15, 2)
+  epbgAmount       Decimal?  @db.Decimal(15, 2)
+  bidValue         Decimal?  @db.Decimal(15, 2)
+  department       String?
 
   parameters       BidParameter[]
 
@@ -230,7 +236,7 @@ model BidDocument {
 }
 
 model BidParameter {
-  id              Int      @id @default(autoincrement())
+  id              String   @id @default(uuid())
   gemId           String   @map("gem_id")
   parameterName   String   @map("parameter_name")
   parameterValue  String?  @db.Text @map("parameter_value")

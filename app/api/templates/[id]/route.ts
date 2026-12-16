@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { requirePerm } from '@/lib/access'
 import { query } from '@/lib/db'
 import { saveUploadedFile, getFirmName } from '@/lib/uploads'
 
@@ -7,6 +8,8 @@ export async function PUT(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const denied = await requirePerm(req, 'edit')
+    if (denied) return denied
     const { id } = await params
     const formData = await req.formData()
     const firmId = formData.get('firmId') as string | null
@@ -59,8 +62,7 @@ export async function DELETE(
     const { id } = await params
     await query(`UPDATE template SET isDeleted = 1 WHERE id = ?`, [id])
     return NextResponse.json({ success: true })
-  } catch (e) {
-    console.error("API error:", e)
+  } catch {
     return NextResponse.json({ error: 'Failed to delete template' }, { status: 500 })
   }
 }

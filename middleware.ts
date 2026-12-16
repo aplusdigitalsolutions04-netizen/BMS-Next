@@ -23,7 +23,7 @@ export async function middleware(req: NextRequest) {
   if (pathname.startsWith('/api/share/sheet/')) return NextResponse.next()
 
   // Also allow cron routes if they have the correct CRON_SECRET header
-  const CRON_ROUTES = ['/api/cron/expiry-check', '/api/cron/approval-check']
+  const CRON_ROUTES = ['/api/cron/expiry-check', '/api/cron/approval-check', '/api/cron/automation']
   if (CRON_ROUTES.includes(pathname)) {
     const cronAuth = req.headers.get('Authorization')
     if (!process.env.CRON_SECRET || cronAuth !== `Bearer ${process.env.CRON_SECRET}`) {

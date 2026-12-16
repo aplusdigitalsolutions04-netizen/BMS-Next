@@ -8,7 +8,9 @@ import {
 import { useApp } from '../../store/AppContext';
 import Pagination from '../UI/Pagination';
 import toast from 'react-hot-toast';
+import { previewFile } from '../../utils/download';
 import type { FirmDocument } from '../../types';
+import { hasPerm } from '../../utils/permissions';
 
 const APPROVAL_WINDOW_HOURS = 48;
 
@@ -40,7 +42,7 @@ export default function ApprovalsManagement() {
   }, []);
 
   const pending = documents
-    .filter(d => !d.isDeleted && d.approvalStatus === 'PENDING')
+    .filter(d => !d.isDeleted && d.approvalStatus === 'PENDING' && d.bidDocumentId)
     .sort((a, b) => (a.uploadDate || '').localeCompare(b.uploadDate || ''));
 
   const [currentPage, setCurrentPage] = useState(1);
@@ -79,7 +81,7 @@ export default function ApprovalsManagement() {
       <div>
         <h2 className={`text-2xl font-bold ${textPrimary}`}>Document Approvals</h2>
         <p className={`text-sm ${textSecondary}`}>
-          Documents uploaded against a bid, or filed as a company document, need approval before they count as active. Bid-linked ones are also automatically removed if left pending for {APPROVAL_WINDOW_HOURS} hours.
+          Documents uploaded against a bid need approval within {APPROVAL_WINDOW_HOURS} hours or they&apos;re automatically removed
         </p>
       </div>
 
@@ -88,19 +90,15 @@ export default function ApprovalsManagement() {
           <ShieldCheck size={52} className={`mx-auto mb-4 ${darkMode ? 'text-gray-600' : 'text-gray-300'}`} />
           <p className={`font-semibold text-base ${textSecondary}`}>Nothing waiting for approval</p>
           <p className={`text-sm mt-1 ${darkMode ? 'text-gray-600' : 'text-gray-400'}`}>
-            Every document is either approved or none are pending right now
+            All bid documents are either approved or none are pending right now
           </p>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {paginatedPending.map(doc => {
             const firm = firms.find(f => f.id === doc.firmId);
-            // Only bid-linked documents are on the 48h auto-removal clock (see
-            // cron/approval-check) -- a plain firm document just waits for approval, so it gets
-            // no countdown/urgency styling.
-            const isBidDoc = !!doc.bidDocumentId;
             const remaining = hoursRemaining(doc.uploadDate);
-            const urgent = isBidDoc && remaining <= 1;
+            const urgent = remaining <= 1;
             return (
               <div key={doc.id} className={`${cardBg} rounded-2xl border p-5 relative overflow-hidden ${
                 urgent ? (darkMode ? 'border-red-500/60' : 'border-red-400') : ''
@@ -124,21 +122,15 @@ export default function ApprovalsManagement() {
                 <div className={`space-y-1.5 text-xs ${textSecondary} mb-4`}>
                   {firm && <p className="truncate">Firm: {firm.name}</p>}
                   <p className="flex items-center gap-1.5"><User size={12} /> {doc.uploadedBy || 'Unknown'}</p>
-                  {isBidDoc ? (
-                    <p className={`flex items-center gap-1.5 font-semibold ${urgent ? 'text-red-500' : darkMode ? 'text-amber-400' : 'text-amber-600'}`}>
-                      <Clock size={12} /> {formatRemaining(remaining)}
-                      {urgent && <AlertTriangle size={12} />}
-                    </p>
-                  ) : (
-                    <p className="flex items-center gap-1.5">
-                      <Clock size={12} /> Pending approval
-                    </p>
-                  )}
+                  <p className={`flex items-center gap-1.5 font-semibold ${urgent ? 'text-red-500' : darkMode ? 'text-amber-400' : 'text-amber-600'}`}>
+                    <Clock size={12} /> {formatRemaining(remaining)}
+                    {urgent && <AlertTriangle size={12} />}
+                  </p>
                 </div>
 
                 <div className="flex items-center gap-2">
                   <button
-                    onClick={() => window.open(doc.filePath || '', '_blank', 'noopener,noreferrer')}
+                    onClick={() => previewFile(doc.filePath || '', doc.fileName).catch(e => toast.error(e instanceof Error ? e.message : 'Preview failed'))}
                     disabled={!doc.filePath}
                     title={doc.filePath ? 'View document' : 'No file attached'}
                     className={`flex items-center justify-center p-2 rounded-xl border transition disabled:opacity-40 disabled:cursor-not-allowed ${
@@ -147,7 +139,7 @@ export default function ApprovalsManagement() {
                   >
                     <Eye size={15} />
                   </button>
-                  <button
+                  {hasPerm(state, 'approve') && <><button
                     onClick={() => { setActionModal({ doc, action: 'approve' }); setNote(''); }}
                     className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white transition"
                   >
@@ -158,7 +150,7 @@ export default function ApprovalsManagement() {
                     className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-red-600 hover:bg-red-700 text-white transition"
                   >
                     <ShieldX size={13} /> Reject
-                  </button>
+                  </button></>}
                 </div>
               </div>
             );

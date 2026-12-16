@@ -1,11 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getTariff } from '@/lib/indiaPost'
-import { failure, requireCourier } from '@/lib/courierApi'
+import { failure } from '@/lib/courierApi'
 
 // GET ?product=SP|BP&weight=&sourcePincode=&destinationPincode=&length=&width=&height=&insurance=&pod=1
 export async function GET(req: NextRequest) {
-  const auth = await requireCourier(req)
-  if (auth instanceof NextResponse) return auth
   const q = Object.fromEntries(new URL(req.url).searchParams)
   const weight = Math.round(Number(q.weight))
   if (!(weight >= 1 && weight <= 35000)) return NextResponse.json({ error: 'Weight must be a whole number of grams (1-35000)' }, { status: 400 })
