@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { query } from '@/lib/db'
 import { dispatchNotification } from '@/lib/email'
+import { runDeadlineReminders } from '@/lib/deadlineReminders'
 
 export async function GET(req: NextRequest) {
   // Protect with CRON_SECRET so only authorized callers (Vercel Cron / your scheduler) can invoke this
@@ -93,7 +94,10 @@ export async function GET(req: NextRequest) {
       processed++
     }
 
-    return NextResponse.json({ success: true, processed })
+    // 3. Bid deadline reminders: which offsets (7 days, 3 days, 6 hours ...) is set in Settings > Automation.
+    const bidReminders = (await runDeadlineReminders()).sent
+
+    return NextResponse.json({ success: true, processed, bidReminders })
   } catch (error) {
     console.error('Error running expiry cron job:', error)
     return NextResponse.json({ error: 'Cron job failed' }, { status: 500 })

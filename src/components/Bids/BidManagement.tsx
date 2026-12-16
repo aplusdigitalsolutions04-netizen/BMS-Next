@@ -10,7 +10,10 @@ import BidAnalyserTab from './BidAnalyserTab';
 import SavedBidsTab from './SavedBidsTab';
 import BidDocumentsTab from './BidDocumentsTab';
 import { extractBuyerInfo, getBidTheme } from './utils';
+import { pickFromBid } from '../../../lib/letterFormat';
+import { hasPerm } from '../../utils/permissions';
 import type { SavedBid } from './types';
+import { notifyDriveWarning } from '../../utils/driveWarning';
 
 export default function BidManagement() {
   const { state, dispatch } = useApp();
@@ -60,18 +63,9 @@ export default function BidManagement() {
 
   // Role-based visibility
   const userRole = state.currentUser?.roleId || '';
-  const userCustomPerms: string[] = (() => {
-    try { return JSON.parse(state.currentUser?.customPermissions || '[]'); } catch { return []; }
-  })();
-  const canSeeAssignee =
-    userRole === 'ADMIN' ||
-    userRole === 'MANAGER' ||
-    userCustomPerms.includes('show:assign-column');
-
-  const canEditBidParams =
-    userRole === 'ADMIN' ||
-    userRole === 'MANAGER' ||
-    userCustomPerms.includes('bid:edit-parameters');
+  // Managers get these by default, but an Admin can now take them away (a saved custom list wins over the role default).
+  const canSeeAssignee = hasPerm(state, 'show:assign-column', userRole === 'MANAGER');
+  const canEditBidParams = hasPerm(state, 'bid:edit-parameters', userRole === 'MANAGER');
 
   // BidManagement stays mounted across sidebar clicks between its own sub-tabs (all three
   // dispatch into this one component), so re-sync the local tab whenever the sidebar/dashboard
@@ -90,7 +84,7 @@ export default function BidManagement() {
   // without a manual reload -- silent (isPoll) so it never flashes the loading spinner.
   useEffect(() => {
     if (activeTab !== 'saved' && activeTab !== 'bid-docs') return;
-    const id = setInterval(() => fetchSavedBids(true), 5000);
+    const id = setInterval(() => { if (!document.hidden) fetchSavedBids(true); }, 5000);
     return () => clearInterval(id);
   }, [activeTab]);
 
@@ -108,13 +102,19 @@ export default function BidManagement() {
 
   // Generate Doc — opens from Saved Bids tab or Bid Documents tab. Always tied to a real saved
   // bid (SavedBid.id), so the generated document links into that bid's Bid Documents list.
-  function openGenerateDocFromSavedBid(bid: SavedBid) {
+  async function openGenerateDocFromSavedBid(bid: SavedBid) {
     // Map bid parameters to the format extractBuyerInfo expects
     const mappedParams = (bid.parameters || []).map(p => ({
       name: p.parameterName,
       value: p.parameterValue,
     }));
+    // "To," name/address come from the bid fields chosen in Bid Letter settings (one part per line).
     const buyer = extractBuyerInfo(mappedParams);
+    try {
+      const { settings: L } = (await axios.get('/api/letter-settings')).data;
+      if (L?.toName?.sources?.length) buyer.name = pickFromBid(mappedParams, L.toName.sources) || buyer.name;
+      if (L?.toAddress?.sources?.length) buyer.address = pickFromBid(mappedParams, L.toAddress.sources, true) || buyer.address;
+    } catch { /* keep the default pick */ }
 
     // Prefer the persisted, footer/disclaimer-cleaned buyer T&C (same source used right after
     // analysis) -- fall back to the AI-extracted parameter, then the summary, only if it's missing
@@ -219,6 +219,7 @@ export default function BidManagement() {
       });
 
       const d = res.data;
+      notifyDriveWarning(d);
       const parsedTags = d.meta?.tags ? d.meta.tags.split(',') : [];
       dispatch({ type: 'ADD_DOCUMENT', payload: {
         id: d.id, firmId: d.firmId, title: d.title, documentNumber: d.documentNumber,
@@ -231,7 +232,7 @@ export default function BidManagement() {
         isArchived: d.isArchived, isDeleted: d.isDeleted,
         createdBy: 'system', createdOn: d.createdOn, updatedBy: 'system', updatedOn: d.createdOn,
       }});
-      toast.success('Document generated and saved to Bid Documents!');
+      toast.success('Document generated and saved to Bid Submission Files!');
       setShowGenDocModal(false);
       setDocsRefreshTrigger(t => t + 1);
     } catch (err: any) {
@@ -396,12 +397,12 @@ export default function BidManagement() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className={`block text-xs font-semibold mb-1.5 ${textSecondary}`}>Buyer Name</label>
-                    <input type="text" value={genDocForm.buyerName} onChange={e => setGenDocForm(p => ({ ...p, buyerName: e.target.value }))}
-                      placeholder="e.g. Ministry Of Panchayati Raj" className={inputClass} />
+                    <textarea rows={3} value={genDocForm.buyerName} onChange={e => setGenDocForm(p => ({ ...p, buyerName: e.target.value }))}
+                      placeholder="e.g. Ministry Of Panchayati Raj" className={`${inputClass} resize-none`} />
                   </div>
                   <div>
                     <label className={`block text-xs font-semibold mb-1.5 ${textSecondary}`}>Buyer Address / Location</label>
-                    <textarea rows={2} value={genDocForm.buyerAddress} onChange={e => setGenDocForm(p => ({ ...p, buyerAddress: e.target.value }))}
+                    <textarea rows={3} value={genDocForm.buyerAddress} onChange={e => setGenDocForm(p => ({ ...p, buyerAddress: e.target.value }))}
                       placeholder="e.g. KERALA - 683544" className={`${inputClass} resize-none`} />
                   </div>
                 </div>

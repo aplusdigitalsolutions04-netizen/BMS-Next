@@ -9,21 +9,28 @@ import { NAV_START_EVENT } from './RouteProgress';
 import {
   LayoutDashboard, Building2, FileText, FolderOpen, Users, Shield,
   ClipboardList, BarChart3, Search, Settings, Tag, Layers,
-  Clock, Bell, HardDrive, X, Pin, PinOff, Truck, KeyRound, ChevronLeft, ChevronRight, FileCode2, ShieldCheck, Table2, ChevronDown, Link2, Bot
-} from 'lucide-react';
+  Clock, Bell, HardDrive, X, Pin, PinOff, Truck, KeyRound, ChevronLeft, ChevronRight, FileCode2, ShieldCheck, Table2, ChevronDown, Link2, Bot, SlidersHorizontal, Calculator, Flag, MessageSquareWarning, MessagesSquare } from 'lucide-react';
+
+// Sections kept out of the sidebar and Ctrl+K. Their pages, permissions and data stay in place; remove a name from this
+// list to show the section again.
+export const HIDDEN_SECTIONS: string[] = ['Courier']
 
 export const menuItems: { id: ViewMode; label: string; icon: React.ReactNode; section: string }[] = [
   { id: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard size={20} />, section: 'Main' },
   { id: 'firms', label: 'Firm Management', icon: <Building2 size={20} />, section: 'Firm' },
   { id: 'documents', label: 'Documents', icon: <FileText size={20} />, section: 'Firm' },
-  { id: 'bids', label: 'AI Analyser', icon: <Bot size={20} />, section: 'Bid' },
-  { id: 'saved-bids', label: 'Saved Bids', icon: <FolderOpen size={20} />, section: 'Bid' },
+  { id: 'approvals', label: 'Document Approvals', icon: <ShieldCheck size={20} />, section: 'Firm' },
+  { id: 'bids', label: 'AI Analyser', icon: <Bot size={20} />, section: 'Bid Process' },
+  { id: 'saved-bids', label: 'Saved Bids', icon: <FolderOpen size={20} />, section: 'Bid Process' },
   { id: 'templates', label: 'Bid Templates', icon: <FileCode2 size={20} />, section: 'Bid' },
   { id: 'search', label: 'Advanced Search', icon: <Search size={20} />, section: 'Bid' },
   { id: 'expiry', label: 'Expiry Alerts', icon: <Clock size={20} />, section: 'Bid' },
-  { id: 'bid-docs', label: 'Bid Documents', icon: <FileText size={20} />, section: 'Bid' },
-  { id: 'direct-link', label: 'Direct Link', icon: <Link2 size={20} />, section: 'DirectLink' },
-  { id: 'sheets', label: 'Sheets', icon: <Table2 size={20} />, section: 'Sheets' },
+  { id: 'bid-docs', label: 'Bid Submission Files', icon: <FileText size={20} />, section: 'Bid Process' },
+  { id: 'bid-status', label: 'Bid Status', icon: <Flag size={20} />, section: 'Bid Process' },
+  { id: 'pricing-sheet', label: 'Pricing Sheet', icon: <Calculator size={20} />, section: 'Tools' },
+  { id: 'landing-sheet', label: 'Landing Sheet', icon: <Table2 size={20} />, section: 'Tools' },
+  { id: 'sheets', label: 'Sheets', icon: <Table2 size={20} />, section: 'Tools' },
+  { id: 'direct-link', label: 'Direct Link', icon: <Link2 size={20} />, section: 'Tools' },
   { id: 'courier', label: 'India Post', icon: <Truck size={20} />, section: 'Courier' },
   { id: 'courier-settings', label: 'Courier Settings', icon: <KeyRound size={20} />, section: 'Courier' },
   { id: 'categories', label: 'Document Categories', icon: <FolderOpen size={20} />, section: 'Masters' },
@@ -34,9 +41,10 @@ export const menuItems: { id: ViewMode; label: string; icon: React.ReactNode; se
   { id: 'bid-categories', label: 'Bid Categories', icon: <Tag size={20} />, section: 'Masters' },
   { id: 'item-categories', label: 'Item Categories', icon: <Tag size={20} />, section: 'Masters' },
   { id: 'clients', label: 'Client Master', icon: <Users size={20} />, section: 'Masters' },
+  { id: 'reason-master', label: 'Status & Reason Master', icon: <MessageSquareWarning size={20} />, section: 'Masters' },
+  { id: 'letter-settings', label: 'Bid Letter', icon: <FileText size={20} />, section: 'Masters' },
   { id: 'users', label: 'Users', icon: <Users size={20} />, section: 'Admin' },
   { id: 'roles', label: 'Roles & Permissions', icon: <Shield size={20} />, section: 'Admin' },
-  { id: 'approvals', label: 'Document Approvals', icon: <ShieldCheck size={20} />, section: 'Standalone' },
   { id: 'audit', label: 'Audit Trail', icon: <ClipboardList size={20} />, section: 'Admin' },
   { id: 'reports', label: 'Reports', icon: <BarChart3 size={20} />, section: 'Admin' },
   // Notifications and Google Drive live as tabs inside the Settings page (see Settings.tsx)
@@ -75,7 +83,7 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }: { mobileO
     router.push(`/${id}`);
   }
 
-  const sections = ['Main', 'Firm', 'Bid', 'DirectLink', 'Sheets', 'Courier', 'Masters', 'Admin', 'Standalone', 'System'];
+  const sections = ['Main', 'Firm', 'Bid Process', 'Bid', 'Tools', 'Courier', 'Masters', 'Admin', 'System'].filter(s => !HIDDEN_SECTIONS.includes(s));
 
   // The "System" folder is the Settings page and its in-page tabs. They are listed here (not in
   // menuItems) so the role/permission screens, which iterate menuItems, are unaffected.
@@ -83,13 +91,14 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }: { mobileO
     { id: 'settings', label: 'General', icon: <Settings size={20} /> },
     { id: 'notifications', label: 'Notifications', icon: <Bell size={20} /> },
     { id: 'google-drive', label: 'Google Drive', icon: <HardDrive size={20} /> },
+    { id: 'preferences', label: 'Preferences', icon: <SlidersHorizontal size={20} /> },
   ];
 
   const SECTION_CAPTIONS: Record<string, string> = {
-    Main: 'Overview', Firm: 'Firm', Bid: 'Bids', DirectLink: 'Tools',
+    Firm: 'Firm', 'Bid Process': 'Bid Process', Bid: 'More Bid Tools', Tools: 'Sheets & Tools',
     Courier: 'Courier', Masters: 'Masters', Admin: 'Admin', Standalone: 'Review', System: 'Settings',
   };
-  const FOLDING_SECTIONS = ['Firm', 'Bid', 'Courier', 'Masters', 'Admin', 'System'];
+  const FOLDING_SECTIONS = ['Firm', 'Bid Process', 'Bid', 'Tools', 'Courier', 'Masters', 'Admin', 'System'];
 
   const expiryCount = state.expiryAlerts.filter(a => !a.isAcknowledged).length;
   const pendingApprovals = state.documents.filter(d => !d.isDeleted && d.approvalStatus === 'PENDING' && d.bidDocumentId).length;
@@ -98,7 +107,8 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }: { mobileO
   // own expand/collapse choices are then persisted (see below) so they aren't reset every time.
   const DEFAULT_EXPANDED_SECTIONS: Record<string, boolean> = {
     Firm: true,
-    Bid: true,
+    'Bid Process': true,
+    Bid: false,
     Courier: true,
     Sheets: false,
     Masters: false,
@@ -108,25 +118,53 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }: { mobileO
 
   // Persisted so a reload keeps whichever folders the user collapsed instead of re-opening
   // everything every time.
+  // Accordion: only one folder is open at a time. Opening one closes the others automatically.
+  const onlyOneOpen = (open: Record<string, boolean>): Record<string, boolean> => {
+    const keep = FOLDING_SECTIONS.find(sec => open[sec] !== false);
+    const next: Record<string, boolean> = {};
+    FOLDING_SECTIONS.forEach(sec => { next[sec] = sec === keep; });
+    return next;
+  };
   const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>(() => {
-    if (typeof window === 'undefined') return DEFAULT_EXPANDED_SECTIONS;
+    if (typeof window === 'undefined') return onlyOneOpen(DEFAULT_EXPANDED_SECTIONS);
     try {
       const saved = localStorage.getItem('sidebarExpandedSections');
-      return saved ? { ...DEFAULT_EXPANDED_SECTIONS, ...JSON.parse(saved) } : DEFAULT_EXPANDED_SECTIONS;
+      return onlyOneOpen(saved ? { ...DEFAULT_EXPANDED_SECTIONS, ...JSON.parse(saved) } : DEFAULT_EXPANDED_SECTIONS);
     } catch {
-      return DEFAULT_EXPANDED_SECTIONS;
+      return onlyOneOpen(DEFAULT_EXPANDED_SECTIONS);
     }
   });
 
-  const toggleSection = (section: string) => {
-    if (sidebarOpen) {
-      setExpandedSections(prev => {
-        const next = { ...prev, [section]: !prev[section] };
-        localStorage.setItem('sidebarExpandedSections', JSON.stringify(next));
-        return next;
-      });
-    }
+  const saveSections = (next: Record<string, boolean>) => {
+    try { localStorage.setItem('sidebarExpandedSections', JSON.stringify(next)); } catch { /* not saved */ }
   };
+  const openOnly = (section: string) => {
+    const next: Record<string, boolean> = {};
+    FOLDING_SECTIONS.forEach(sec => { next[sec] = sec === section; });
+    saveSections(next);
+    return next;
+  };
+
+  const toggleSection = (section: string) => {
+    if (!sidebarOpen) return;
+    setExpandedSections(prev => {
+      if (prev[section] !== false) {                       // open -> close it (all closed is allowed)
+        const next = { ...prev, [section]: false };
+        saveSections(next);
+        return next;
+      }
+      return openOnly(section);                            // closed -> open it, close the rest
+    });
+  };
+
+  // Going to a page (from anywhere) opens the folder that page lives in and closes the others.
+  const SETTINGS_VIEWS = ['settings', 'notifications', 'google-drive', 'preferences'];
+  useEffect(() => {
+    const sec = SETTINGS_VIEWS.includes(currentView) ? 'System' : menuItems.find(m => m.id === currentView)?.section;
+    if (!sec || !FOLDING_SECTIONS.includes(sec)) return;
+    setExpandedSections(prev => (prev[sec] !== false ? prev : openOnly(sec)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentView]);
 
   return (
     <div className={`flex-shrink-0 w-0 lg:sticky lg:top-0 lg:h-screen lg:z-40 ${sidebarOpen ? 'lg:w-64' : 'lg:w-20'} transition-[width] duration-300 ease-out`}>

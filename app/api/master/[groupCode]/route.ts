@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { query } from '@/lib/db'
+import { requireAdminOnly } from '@/lib/access'
 
 // GET /api/master/:code -- get a single master data entry by its code
 export async function GET(
@@ -23,6 +24,8 @@ export async function POST(
 ) {
   try {
     const { groupCode } = await params
+    // Roles carry the permissions of every user in them -- only an Admin may create one.
+    if (groupCode === 'ROLES') { const denied = await requireAdminOnly(req); if (denied) return denied }
     const { value, code, metadata } = await req.json()
 
     const group = await query<Record<string, unknown>>(`SELECT code FROM mastergroup WHERE code = ?`, [groupCode])

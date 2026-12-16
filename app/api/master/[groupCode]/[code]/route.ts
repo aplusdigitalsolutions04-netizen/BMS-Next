@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { query } from '@/lib/db'
+import { requireAdminOnly } from '@/lib/access'
 
 export async function PUT(
   req: NextRequest,
@@ -7,6 +8,8 @@ export async function PUT(
 ) {
   try {
     const { groupCode, code } = await params
+    // Changing a role changes what every user in it can do -- Admin only.
+    if (groupCode === 'ROLES') { const denied = await requireAdminOnly(req); if (denied) return denied }
     const { value, metadata } = await req.json()
 
     if (!value) {
@@ -31,11 +34,12 @@ export async function PUT(
 }
 
 export async function DELETE(
-  _req: NextRequest,
+  req: NextRequest,
   { params }: { params: Promise<{ groupCode: string; code: string }> }
 ) {
   try {
     const { groupCode, code } = await params
+    if (groupCode === 'ROLES') { const denied = await requireAdminOnly(req); if (denied) return denied }
     await query(`UPDATE masterdata SET isDeleted = 1, isActive = 0 WHERE code = ? AND groupCode = ?`, [code, groupCode])
     return NextResponse.json({ success: true })
   } catch {

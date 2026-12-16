@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import axios from 'axios';
 import {
-  Link2, Plus, Trash2, Pencil, Loader2, ExternalLink, Tag, Check, Filter, X, Download,
+  Link2, Plus, Trash2, Pencil, Loader2, ExternalLink, Tag, Check, Filter, X, Download, Search,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { useApp } from '../../store/AppContext';
@@ -12,6 +12,7 @@ import Modal from '../UI/Modal';
 import ConfirmModal from '../UI/ConfirmModal';
 import Pagination from '../UI/Pagination';
 import { State } from 'country-state-city';
+import { hasPerm } from '../../utils/permissions';
 
 const indianStates = State.getStatesOfCountry('IN');
 
@@ -70,6 +71,34 @@ const emptyForm = {
   orderStatus: 'PENDING',
 };
 
+// A half-filled "New Entry" form is kept here so clicking outside the modal (or Cancel / a
+// page switch / refresh) doesn't throw the typed data away -- it's restored next time the
+// form is opened and only cleared on a successful create or an explicit "Discard draft".
+const DRAFT_KEY = 'directLinkNewEntryDraft';
+
+function loadDraft(): typeof emptyForm | null {
+  try {
+    const raw = localStorage.getItem(DRAFT_KEY);
+    return raw ? { ...emptyForm, ...JSON.parse(raw) } : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveDraft(form: typeof emptyForm) {
+  try {
+    const { entryDate, cartingDate, cartingStatus, orderStatus, ...rest } = form;
+    void entryDate; void cartingDate; void cartingStatus; void orderStatus;
+    const hasContent = Object.values(rest).some(v => Array.isArray(v) ? v.length > 0 : String(v).trim() !== '');
+    if (hasContent) localStorage.setItem(DRAFT_KEY, JSON.stringify(form));
+    else localStorage.removeItem(DRAFT_KEY);
+  } catch { /* storage unavailable -- draft just isn't kept */ }
+}
+
+function clearDraft() {
+  try { localStorage.removeItem(DRAFT_KEY); } catch { /* ignore */ }
+}
+
 function formatDate(iso: string) {
   if (!iso) return '';
   return new Date(iso).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
@@ -121,6 +150,9 @@ export default function DirectLinkManagement() {
 
   const [entryToDelete, setEntryToDelete] = useState<DirectLinkEntry | null>(null);
 
+  const [searchQuery, setSearchQuery] = useState('');
+  const [hasDraft, setHasDraft] = useState(false);
+
   const [filterCategory, setFilterCategory] = useState('');
   const [filterClient, setFilterClient] = useState('');
   const [filterLocation, setFilterLocation] = useState('');
@@ -143,11 +175,19 @@ export default function DirectLinkManagement() {
   // Background auto-refresh every 5s so an entry added/edited by another user shows up
   // here without a manual reload -- silent (isPoll) so it never flashes the loading state.
   useEffect(() => {
-    const id = setInterval(() => fetchEntries(true), 5000);
+    const id = setInterval(() => { if (!document.hidden) fetchEntries(true); }, 5000);
     return () => clearInterval(id);
   }, []);
 
-  useEffect(() => { setCurrentPage(1); }, [filterCategory, filterClient, filterLocation, filterDateFrom, filterDateTo, pageSize]);
+  useEffect(() => { setCurrentPage(1); }, [searchQuery, filterCategory, filterClient, filterLocation, filterDateFrom, filterDateTo, pageSize]);
+
+  // Auto-save the new-entry form as it's typed (not while editing an existing entry).
+  useEffect(() => {
+    if (showForm && !editingId) {
+      saveDraft(form);
+      setHasDraft(!!loadDraft());
+    }
+  }, [form, showForm, editingId]);
 
   async function fetchEntries(isPoll = false) {
     if (!isPoll) setLoading(true);
@@ -196,8 +236,23 @@ export default function DirectLinkManagement() {
 
   function openCreate() {
     setEditingId(null);
-    setForm({ ...emptyForm });
+    const draft = loadDraft();
+    if (draft) {
+      setForm(draft);
+      setHasDraft(true);
+      toast('Draft restored - your earlier unsaved entry', { icon: '📝' });
+    } else {
+      setForm({ ...emptyForm });
+      setHasDraft(false);
+    }
     setShowForm(true);
+  }
+
+  function discardDraft() {
+    clearDraft();
+    setHasDraft(false);
+    setForm({ ...emptyForm });
+    toast.success('Draft discarded');
   }
 
   function openEdit(entry: DirectLinkEntry) {
@@ -258,6 +313,8 @@ export default function DirectLinkManagement() {
         toast.success('Entry updated');
       } else {
         await axios.post('/api/direct-links', payload);
+        clearDraft();
+        setHasDraft(false);
         toast.success('Entry created');
       }
       setShowForm(false);
@@ -399,7 +456,18 @@ export default function DirectLinkManagement() {
   const clientName = (code: string | null) => clients.find(c => c.code === code)?.value || '--';
   const firmName = (id: string | null) => firms.find(f => f.id === id)?.name || '--';
 
+  const searchTerm = searchQuery.trim().toLowerCase();
   const filteredEntries = entries.filter(entry => {
+    if (searchTerm) {
+      const haystack = [
+        entry.catalogId,
+        entry.firm, firmName(entry.firmId) === '--' ? '' : firmName(entry.firmId),
+        entry.client, clientName(entry.clientCode) === '--' ? '' : clientName(entry.clientCode),
+        entry.productName,
+        entry.link,
+      ].filter(Boolean).join(' ').toLowerCase();
+      if (!haystack.includes(searchTerm)) return false;
+    }
     if (filterCategory && entry.itemCategoryCode !== filterCategory) return false;
     if (filterClient && entry.clientCode !== filterClient) return false;
     if (filterLocation && !parseTaggedLocations(entry.taggedLocations).includes(filterLocation)) return false;
@@ -441,8 +509,9 @@ export default function DirectLinkManagement() {
     XLSX.writeFile(workbook, `direct-link-entries-${todayStr()}.xlsx`);
   }
 
-  const hasActiveFilters = !!(filterCategory || filterClient || filterLocation || filterDateFrom || filterDateTo);
+  const hasActiveFilters = !!(searchTerm || filterCategory || filterClient || filterLocation || filterDateFrom || filterDateTo);
   function clearFilters() {
+    setSearchQuery('');
     setFilterCategory('');
     setFilterClient('');
     setFilterLocation('');
@@ -463,22 +532,41 @@ export default function DirectLinkManagement() {
           <p className={`text-sm ${textSecondary}`}>Track product listings with pricing and availability</p>
         </div>
         <div className="flex items-center gap-2">
-          <button
+          {hasPerm(state, 'download') && <button
             onClick={exportToExcel}
             className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium border transition ${
               darkMode ? 'border-gray-600 text-gray-300 hover:bg-gray-700' : 'border-gray-200 text-gray-600 hover:bg-gray-50'
             }`}
           >
             <Download size={17} /> Export to Excel
-          </button>
-          <button
+          </button>}
+          {hasPerm(state, 'create') && <button
             onClick={openCreate}
             className="flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-xl text-sm font-medium hover:shadow-lg hover:shadow-blue-500/25 transition"
           >
             <Plus size={17} /> New Entry
-          </button>
+          </button>}
         </div>
       </div>
+
+      {!loading && entries.length > 0 && (
+        <div className="relative">
+          <Search size={16} className={`absolute left-3.5 top-1/2 -translate-y-1/2 ${textSecondary}`} />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={e => setSearchQuery(e.target.value)}
+            placeholder="Search by Catalog ID, Firm, Client, Product or Link..."
+            className={`${inputClass} pl-10 pr-10`}
+          />
+          {searchQuery && (
+            <button onClick={() => setSearchQuery('')} title="Clear search"
+              className={`absolute right-3 top-1/2 -translate-y-1/2 p-1 rounded-lg ${textSecondary} hover:opacity-70`}>
+              <X size={15} />
+            </button>
+          )}
+        </div>
+      )}
 
       {!loading && entries.length > 0 && (
         <div className={`${cardBg} rounded-2xl border p-4 flex flex-wrap items-end gap-3`}>
@@ -621,10 +709,10 @@ export default function DirectLinkManagement() {
                   </td>
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-1.5">
-                      <button onClick={() => openEdit(entry)} title="Edit"
+                      {hasPerm(state, 'edit') && <button onClick={() => openEdit(entry)} title="Edit"
                         className={`p-1.5 rounded-lg transition ${darkMode ? 'hover:bg-gray-600 text-gray-300' : 'hover:bg-gray-100 text-gray-500'}`}>
                         <Pencil size={14} />
-                      </button>
+                      </button>}
                       <button onClick={() => setEntryToDelete(entry)} title="Delete"
                         className={`p-1.5 rounded-lg transition ${darkMode ? 'hover:bg-red-900/30 text-gray-400 hover:text-red-400' : 'hover:bg-red-50 text-gray-400 hover:text-red-500'}`}>
                         <Trash2 size={14} />
@@ -797,6 +885,13 @@ export default function DirectLinkManagement() {
               </div>
             </div>
           </div>
+
+        {!editingId && hasDraft && (
+          <div className={`mt-5 flex items-center justify-between gap-3 text-xs rounded-xl px-3 py-2 ${darkMode ? 'bg-amber-900/20 text-amber-300' : 'bg-amber-50 text-amber-700'}`}>
+            <span>Draft auto-saved - it stays even if you close this form.</span>
+            <button onClick={discardDraft} disabled={saving} className="font-semibold underline flex-shrink-0">Discard draft</button>
+          </div>
+        )}
 
         <div className="flex gap-3 mt-6">
           <button onClick={() => setShowForm(false)} disabled={saving}

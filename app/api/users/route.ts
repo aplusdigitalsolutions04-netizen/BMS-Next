@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import bcrypt from 'bcryptjs'
 import { query } from '@/lib/db'
+import { requireAdminOnly } from '@/lib/access'
 
 export async function GET() {
   try {
@@ -36,6 +37,8 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
+    const denied = await requireAdminOnly(req)   // only an Admin creates users
+    if (denied) return denied
     const { username, password, fullName, email, roleCode, globalAccess, firmAccess, customPermissions } = await req.json()
     if (!username || !password) {
       return NextResponse.json({ error: 'Username and password are required' }, { status: 400 })

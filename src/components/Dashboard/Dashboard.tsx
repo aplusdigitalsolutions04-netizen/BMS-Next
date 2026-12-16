@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useState, useEffect, useRef, useMemo } from 'react';
 import axios from 'axios';
 import EmptyState from '../UI/EmptyState';
+import TodayPanel from './TodayPanel';
 import { useUiTheme } from '../../hooks/useUiTheme';
 import {
   Building2, FileText, Upload, AlertTriangle, XCircle, Activity,
@@ -124,7 +125,8 @@ export default function Dashboard() {
   const { darkMode, firms, documents, expiryAlerts, auditLogs } = state;
   const router = useRouter();
   const navigate = (view: string) => router.push(`/${view}`);
-  const glass = useUiTheme() === 'glass' && !darkMode;
+  const emerald = useUiTheme() === 'glass';          // emerald glass look, light or dark
+  const glass = emerald && !darkMode;
 
   const [selectedFirmId, setSelectedFirmId] = useState<string>('all');
   const [firmDropdownOpen, setFirmDropdownOpen] = useState(false);
@@ -314,11 +316,11 @@ export default function Dashboard() {
     <div className="space-y-6">
 
       {/*  Welcome + Firm Filter  */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
+      <div className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 ${emerald ? 'emerald-hero' : ''}`}>
         {/* Left: welcome text */}
         <div>
           <h1 className={`text-xl sm:text-2xl font-semibold ${textPrimary}`}>
-            Welcome back, {state.currentUser.fullName}!{glass && <Hand size={22} className="animate-wave ml-2 -mt-1 text-amber-600" />}
+            Welcome back, {state.currentUser.fullName}!{emerald && <Hand size={22} className="animate-wave ml-2 -mt-1 text-emerald-300" />}
           </h1>
           <p className={`text-sm mt-1 ${textSecondary}`}>
             {new Date().toLocaleDateString('en-IN', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
@@ -466,6 +468,8 @@ export default function Dashboard() {
       })()}
 
 
+      <TodayPanel darkMode={darkMode} />
+
       {/*  Stats Grid  */}
       <div className="grid grid-cols-2 xl:grid-cols-4 2xl:grid-cols-7 gap-3 sm:gap-4 [&>*:last-child]:col-span-2 2xl:[&>*:last-child]:col-span-1">
         {stats.map((s, i) => (
@@ -490,7 +494,7 @@ export default function Dashboard() {
           EVAL_SINGLE_PACKET: 'Single packet evaluation', FIN_EVAL_TWO_PACKET: 'Financial evaluation',
           TECH_EVALUATED: 'Technical evaluated', BID_RA_AWARDED: 'Awarded', NOT_SET: 'Status not set',
         };
-        const palette = glass ? ['#5b3a29', '#ea7a1a', '#a47551', '#d6b99a', '#8a5a3c', '#f3b27a'] : ['#44403c', '#d97706', '#0f766e', '#64748b', '#9a3412', '#a8a29e'];
+        const palette = emerald ? ['#087b59', '#14976d', '#61a98e', '#83d6ad', '#0b302a', '#c3e9d6'] : ['#44403c', '#d97706', '#0f766e', '#64748b', '#9a3412', '#a8a29e'];
         const counts = new Map<string, number>();
         savedBids.forEach(b => { const k = b.bidStatus || 'NOT_SET'; counts.set(k, (counts.get(k) || 0) + 1); });
         const rows = [...counts.entries()].map(([k, n], i) => ({ key: k, label: labels[k] || k, n, color: palette[i % palette.length] }));
@@ -544,7 +548,7 @@ export default function Dashboard() {
                 />
                 <Bar dataKey="documents" radius={[8, 8, 0, 0]} maxBarSize={48} animationDuration={1100} animationEasing="ease-out">
                   {firmDocCounts.map((_, i) => (
-                    <Cell key={i} fill={glass && firmDocCounts[i].documents === Math.max(...firmDocCounts.map(f => f.documents)) ? '#ea7a1a' : (darkMode ? ['#d6d3d1', '#fbbf24', '#5eead4', '#94a3b8', '#fb923c'] : glass ? ['#9c7a62', '#b99373', '#d1b394', '#a98466', '#c7a283'] : ['#44403c', '#d97706', '#0f766e', '#64748b', '#9a3412'])[i % 5]} />
+                    <Cell key={i} fill={emerald && firmDocCounts[i].documents === Math.max(...firmDocCounts.map(f => f.documents)) ? '#087b59' : (darkMode && !emerald ? ['#d6d3d1', '#fbbf24', '#5eead4', '#94a3b8', '#fb923c'] : emerald ? ['#61a98e', '#83d6ad', '#a6dfc8', '#3fae8b', '#c3e9d6'] : ['#44403c', '#d97706', '#0f766e', '#64748b', '#9a3412'])[i % 5]} />
                   ))}
                 </Bar>
                 <defs>
@@ -586,11 +590,11 @@ export default function Dashboard() {
               />
               <defs>
                 <linearGradient id="areaGradient" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#f59e0b" stopOpacity={0.30} />
-                  <stop offset="100%" stopColor="#f59e0b" stopOpacity={0} />
+                  <stop offset="0%" stopColor={emerald ? '#14976d' : '#f59e0b'} stopOpacity={0.30} />
+                  <stop offset="100%" stopColor={emerald ? '#14976d' : '#f59e0b'} stopOpacity={0} />
                 </linearGradient>
               </defs>
-              <Area type="monotone" dataKey="uploads" animationDuration={1500} animationEasing="ease-out" stroke={glass ? '#ea7a1a' : '#d97706'} fill="url(#areaGradient)" strokeWidth={2.5} dot={{ fill: glass ? '#ea7a1a' : '#d97706', r: 4, strokeWidth: 2, stroke: '#fff' }} activeDot={{ r: 6 }} />
+              <Area type="monotone" dataKey="uploads" animationDuration={1500} animationEasing="ease-out" stroke={emerald ? '#087b59' : '#d97706'} fill="url(#areaGradient)" strokeWidth={2.5} dot={{ fill: emerald ? '#087b59' : '#d97706', r: 4, strokeWidth: 2, stroke: '#fff' }} activeDot={{ r: 6 }} />
             </AreaChart>
           </ResponsiveContainer>
         </div>

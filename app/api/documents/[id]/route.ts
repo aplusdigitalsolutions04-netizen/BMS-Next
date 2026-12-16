@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { checkBidLock, checkDocumentBidLock } from '@/lib/uploadLock'
+import { requirePerm } from '@/lib/access'
 import { query } from '@/lib/db'
 import { dispatchNotification } from '@/lib/email'
 import { saveUploadedFile, getFirmName } from '@/lib/uploads'
@@ -8,7 +10,10 @@ export async function PUT(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const denied = await requirePerm(req, 'edit')
+    if (denied) return denied
     const { id } = await params
+    { const locked = await checkDocumentBidLock(req, id); if (locked) return locked }
     const formData = await req.formData()
 
     const firmId = formData.get('firmId') as string
@@ -48,6 +53,7 @@ export async function PUT(
       uploadedBy,
     }
 
+    let driveWarning: string | null = null
     if (file && file.size > 0) {
       const companyName = await getFirmName(firmId)
       const saved = await saveUploadedFile(file, 'file', { folder: 'document', companyName })
@@ -55,6 +61,7 @@ export async function PUT(
       metaFields.fileSize = saved.fileSize
       metaFields.fileType = saved.fileType
       metaFields.filePath = saved.filePath
+      if (!saved.onDrive) driveWarning = saved.driveError || 'Not saved to Google Drive.'
     }
 
     const setClauses = Object.keys(metaFields).map(k => `${k}=?`).join(', ')
@@ -110,7 +117,7 @@ export async function PUT(
       } : null,
     }
 
-    return NextResponse.json(document)
+    return NextResponse.json({ ...document, driveWarning })
   } catch (error) {
     console.error('Error updating document:', error)
     return NextResponse.json({ error: 'Failed to update document' }, { status: 500 })
@@ -118,11 +125,14 @@ export async function PUT(
 }
 
 export async function DELETE(
-  _req: NextRequest,
+  req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const denied = await requirePerm(req, 'delete')
+    if (denied) return denied
     const { id } = await params
+    { const locked = await checkDocumentBidLock(req, id); if (locked) return locked }
     const [doc] = await query<Record<string, unknown>>(
       `SELECT d.title, dm.uploadedBy FROM document d LEFT JOIN documentmeta dm ON dm.documentId = d.id WHERE d.id = ?`,
       [id]

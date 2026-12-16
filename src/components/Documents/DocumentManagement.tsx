@@ -13,9 +13,15 @@ import {
   Tag, Settings2, Building2, ArrowLeft, Info, Phone, Mail, MapPin, Loader2,
 } from 'lucide-react';
 import { logAudit } from '../../utils/auditLogger';
+import { downloadFile, previewFile } from '../../utils/download';
+import { useUploadSettings } from '../../hooks/useUploadSettings';
 import toast from 'react-hot-toast';
 import ConfirmModal from '../UI/ConfirmModal';
 import Pagination from '../UI/Pagination';
+import { hasPerm } from '../../utils/permissions';
+import { notifyDriveWarning } from '../../utils/driveWarning';
+import { expandZips } from '../../utils/zipExtract';
+import DriveBadge from '../UI/DriveBadge';
 
 //  Step config 
 const DOC_STEPS = [
@@ -184,6 +190,7 @@ export default function DocumentManagement() {
         : await axios.post('/api/documents', fd, { headers: { 'Content-Type': 'multipart/form-data' } });
 
       const d = res.data;
+      notifyDriveWarning(d);
       const parsedTags = d.meta?.tags ? d.meta.tags.split(',') : [];
       const updatedDoc: FirmDocument = {
         id: d.id, firmId: d.firmId, title: d.title, documentNumber: d.documentNumber,
@@ -191,7 +198,7 @@ export default function DocumentManagement() {
         statusId: d.meta?.statusCode || '', issueDate: d.issueDate || '', expiryDate: d.expiryDate || '',
         description: d.meta?.description || '', tags: parsedTags, keywords: d.meta?.keywords || '',
         fileName: d.meta?.fileName || '', fileSize: d.meta?.fileSize || 0, fileType: d.meta?.fileType || '',
-        filePath: d.meta?.filePath || '', uploadedBy: d.meta?.uploadedBy || '',
+        filePath: d.meta?.filePath || '', onDrive: d.driveWarning ? false : (d.meta?.filePath ? true : null), uploadedBy: d.meta?.uploadedBy || '',
         uploadDate: d.meta?.uploadDate || d.createdOn, version: d.meta?.version || 1,
         isArchived: d.isArchived, isDeleted: d.isDeleted,
         approvalStatus: (d.meta?.approvalStatus as 'PENDING' | 'APPROVED' | 'REJECTED') || 'PENDING',
@@ -215,19 +222,28 @@ export default function DocumentManagement() {
       setEditing(null);
     } catch (e) {
       console.error(e);
-      toast.error('Failed to save document');
+      const detail = axios.isAxiosError(e) ? e.response?.data?.detail : '';
+      toast.error(detail ? `Failed to save document: ${detail}` : 'Failed to save document');
     }
+  }
+
+  // Same limit as middlewareClientMaxBodySize in next.config.ts.
+  const MAX_UPLOAD_MB = useUploadSettings().maxFileMb;   // set by an Admin under Settings > General
+  function tooBig(f: File) {
+    if (f.size <= MAX_UPLOAD_MB * 1024 * 1024) return false;
+    toast.error(`'${f.name}' is ${formatFileSize(f.size)}. Maximum file size is ${MAX_UPLOAD_MB} MB.`);
+    return true;
   }
 
   function handleFileDrop(e: React.DragEvent) {
     e.preventDefault(); setDragOver(false);
     const f = e.dataTransfer.files[0];
-    if (f) setForm(prev => ({ ...prev, fileName: f.name, fileSize: f.size, fileType: f.type, fileObj: f }));
+    if (f && !tooBig(f)) setForm(prev => ({ ...prev, fileName: f.name, fileSize: f.size, fileType: f.type, fileObj: f }));
   }
 
   function handleFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
     const f = e.target.files?.[0];
-    if (f) setForm(prev => ({ ...prev, fileName: f.name, fileSize: f.size, fileType: f.type, fileObj: f }));
+    if (f && !tooBig(f)) setForm(prev => ({ ...prev, fileName: f.name, fileSize: f.size, fileType: f.type, fileObj: f }));
   }
 
   function toggleTag(tagId: string) {
@@ -237,13 +253,17 @@ export default function DocumentManagement() {
     }));
   }
 
-  function handleDownload(doc: FirmDocument) {
-    if (doc.filePath) window.open(`/api/documents/${doc.id}/download`, '_blank');
-    else toast.error('No file uploaded for this document');
+  async function handleDownload(doc: FirmDocument) {
+    if (!doc.filePath) { toast.error('No file uploaded for this document'); return; }
+    try {
+      await downloadFile(`/api/documents/${doc.id}/download`, doc.fileName || 'download');
+    } catch {
+      toast.error('Download failed. Please try again.');
+    }
   }
 
   function handlePreview(doc: FirmDocument) {
-    if (doc.filePath) window.open(`${doc.filePath}`, '_blank');
+    if (doc.filePath) previewFile(doc.filePath, doc.fileName).catch(e => toast.error(e instanceof Error ? e.message : 'Preview failed'));
     else toast.error('No file uploaded for this document');
   }
 
@@ -261,19 +281,37 @@ export default function DocumentManagement() {
     setBulkProgress(0);
     setBulkResults([]);
     const results: { name: string; ok: boolean; msg: string }[] = [];
+    // `state.documents` is a render-time snapshot -- it doesn't see the docs added earlier
+    // in this same loop, so calling generateDocNumber() each iteration handed every file the
+    // same number. Take the starting number once and count up locally instead.
+    const firstNumber = generateDocNumber(state.documents);
+    const numPrefix = firstNumber.slice(0, firstNumber.lastIndexOf('-') + 1);
+    const startNum = parseInt(firstNumber.slice(firstNumber.lastIndexOf('-') + 1), 10);
     for (let i = 0; i < bulkFiles.length; i++) {
       const file = bulkFiles[i];
       const titleName = file.name.replace(/\.[^/.]+$/, '');
       try {
-        const fd = new FormData();
-        fd.append('firmId', selectedFirm);
-        fd.append('title', titleName);
-        fd.append('documentNumber', generateDocNumber(state.documents));
-        fd.append('statusCode', defaultStatus);
-        fd.append('uploadedBy', state.currentUser.fullName || state.currentUser.username);
-        fd.append('file', file);
-        const res = await axios.post('/api/documents', fd, { headers: { 'Content-Type': 'multipart/form-data' } });
+        const docNumber = `${numPrefix}${String(startNum + i).padStart(3, '0')}`;
+        const buildForm = () => {
+          const fd = new FormData();
+          fd.append('firmId', selectedFirm);
+          fd.append('title', titleName);
+          fd.append('documentNumber', docNumber);
+          fd.append('statusCode', defaultStatus);
+          fd.append('uploadedBy', state.currentUser.fullName || state.currentUser.username);
+          fd.append('file', file);
+          return fd;
+        };
+        const post = () => axios.post('/api/documents', buildForm(), { headers: { 'Content-Type': 'multipart/form-data' } });
+        // One automatic retry -- uploads to Drive fail intermittently, and a second attempt
+        // almost always goes through.
+        const res = await post().catch(async (err) => {
+          if (axios.isAxiosError(err) && err.response && err.response.status < 500) throw err;
+          await new Promise(r => setTimeout(r, 1200));
+          return post();
+        });
         const d = res.data;
+        notifyDriveWarning(d);
         const parsedTags = d.meta?.tags ? d.meta.tags.split(',') : [];
         const newDoc: FirmDocument = {
           id: d.id, firmId: d.firmId, title: d.title, documentNumber: d.documentNumber,
@@ -281,7 +319,7 @@ export default function DocumentManagement() {
           statusId: d.meta?.statusCode || '', issueDate: d.issueDate || '', expiryDate: d.expiryDate || '',
           description: d.meta?.description || '', tags: parsedTags, keywords: d.meta?.keywords || '',
           fileName: d.meta?.fileName || '', fileSize: d.meta?.fileSize || 0, fileType: d.meta?.fileType || '',
-          filePath: d.meta?.filePath || '', uploadedBy: d.meta?.uploadedBy || '',
+          filePath: d.meta?.filePath || '', onDrive: d.driveWarning ? false : (d.meta?.filePath ? true : null), uploadedBy: d.meta?.uploadedBy || '',
           uploadDate: d.meta?.uploadDate || d.createdOn, version: d.meta?.version || 1,
           isArchived: d.isArchived, isDeleted: d.isDeleted,
           approvalStatus: (d.meta?.approvalStatus as 'PENDING' | 'APPROVED' | 'REJECTED') || 'PENDING',
@@ -292,8 +330,9 @@ export default function DocumentManagement() {
         };
         dispatch({ type: 'ADD_DOCUMENT', payload: newDoc });
         results.push({ name: file.name, ok: true, msg: 'Uploaded' });
-      } catch {
-        results.push({ name: file.name, ok: false, msg: 'Upload failed' });
+      } catch (err) {
+        const detail = axios.isAxiosError(err) ? (err.response?.data?.detail || err.response?.data?.error) : '';
+        results.push({ name: file.name, ok: false, msg: detail ? `Upload failed: ${detail}` : 'Upload failed' });
       }
       setBulkProgress(i + 1);
       setBulkResults([...results]);
@@ -327,9 +366,9 @@ export default function DocumentManagement() {
               <p className={`text-sm ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>Select a company to view all its documents</p>
             </div>
             <div className="flex items-center gap-2">
-              <button onClick={openAdd} className="flex items-center gap-2 px-5 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-xl text-sm font-medium hover:shadow-lg hover:shadow-blue-500/25 transition">
+              {hasPerm(state, 'upload') && <button onClick={openAdd} className="flex items-center gap-2 px-5 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-xl text-sm font-medium hover:shadow-lg hover:shadow-blue-500/25 transition">
                 <Plus size={18} /> Upload Document
-              </button>
+              </button>}
             </div>
           </div>
 
@@ -441,12 +480,12 @@ export default function DocumentManagement() {
           >
             <Info size={16} /> Company Details
           </button>
-          <button onClick={openBulkModal} className="flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-violet-500 to-purple-600 text-white rounded-xl text-sm font-medium hover:shadow-lg hover:shadow-violet-500/25 transition">
+          {hasPerm(state, 'upload') && <button onClick={openBulkModal} className="flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-violet-500 to-purple-600 text-white rounded-xl text-sm font-medium hover:shadow-lg hover:shadow-violet-500/25 transition">
             <Upload size={16} /> Bulk Upload
-          </button>
-          <button onClick={openAdd} className="flex items-center gap-2 px-5 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-xl text-sm font-medium hover:shadow-lg hover:shadow-blue-500/25 transition">
+          </button>}
+          {hasPerm(state, 'upload') && <button onClick={openAdd} className="flex items-center gap-2 px-5 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-xl text-sm font-medium hover:shadow-lg hover:shadow-blue-500/25 transition">
             <Plus size={18} /> Upload Document
-          </button>
+          </button>}
         </div>
       </div>
 
@@ -507,6 +546,7 @@ export default function DocumentManagement() {
                     <div className="flex items-center gap-2">
                       <h4 className={`font-semibold text-sm truncate ${darkMode ? 'text-white' : 'text-gray-900'}`}>{doc.title}</h4>
                       {doc.gemOrderId && <Badge text={`GeM ID: ${doc.gemOrderId}`} color="#0ea5e9" />}
+                      <DriveBadge onDrive={doc.onDrive} />
                     </div>
                     <p className={`text-xs ${darkMode ? 'text-gray-500' : 'text-gray-400'}`}>{doc.documentNumber}</p>
                     {docTags.length > 0 && (
@@ -536,17 +576,17 @@ export default function DocumentManagement() {
               >
                 <p className={`text-[11px] ${darkMode ? 'text-gray-500' : 'text-gray-400'}`}>{doc.uploadedBy} - {doc.uploadDate}</p>
                 <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition">
-                  <button onClick={() => setViewDoc(doc)} className={`p-1.5 rounded-lg ${darkMode ? 'hover:bg-gray-700 text-gray-400' : 'hover:bg-gray-100 text-gray-500'}`}><Eye size={14} /></button>
-                  <button onClick={() => openEdit(doc)} className={`p-1.5 rounded-lg ${darkMode ? 'hover:bg-gray-700 text-blue-400' : 'hover:bg-blue-50 text-blue-500'}`}><Edit3 size={14} /></button>
-                  <button onClick={() => handleDownload(doc)} className={`p-1.5 rounded-lg ${darkMode ? 'hover:bg-gray-700 text-green-400' : 'hover:bg-green-50 text-green-500'}`}><Download size={14} /></button>
-                  {doc.isArchived ? (
+                  {hasPerm(state, 'view') && <button onClick={() => setViewDoc(doc)} className={`p-1.5 rounded-lg ${darkMode ? 'hover:bg-gray-700 text-gray-400' : 'hover:bg-gray-100 text-gray-500'}`}><Eye size={14} /></button>}
+                  {hasPerm(state, 'edit') && <button onClick={() => openEdit(doc)} className={`p-1.5 rounded-lg ${darkMode ? 'hover:bg-gray-700 text-blue-400' : 'hover:bg-blue-50 text-blue-500'}`}><Edit3 size={14} /></button>}
+                  {hasPerm(state, 'download') && <button onClick={() => handleDownload(doc)} className={`p-1.5 rounded-lg ${darkMode ? 'hover:bg-gray-700 text-green-400' : 'hover:bg-green-50 text-green-500'}`}><Download size={14} /></button>}
+                  {hasPerm(state, 'archive') && (doc.isArchived ? (
                     <button onClick={async () => { try { await axios.patch(`/api/documents/${doc.id}/archive`, { isArchived: false }); dispatch({ type: 'RESTORE_DOCUMENT', payload: doc.id }); toast.success('Restored'); } catch { toast.error('Failed'); } }}
                       className={`p-1.5 rounded-lg ${darkMode ? 'hover:bg-gray-700 text-amber-400' : 'hover:bg-amber-50 text-amber-500'}`}><RotateCcw size={14} /></button>
                   ) : (
                     <button onClick={async () => { try { await axios.patch(`/api/documents/${doc.id}/archive`, { isArchived: true }); dispatch({ type: 'ARCHIVE_DOCUMENT', payload: doc.id }); toast.success('Archived'); } catch { toast.error('Failed'); } }}
                       className={`p-1.5 rounded-lg ${darkMode ? 'hover:bg-gray-700 text-gray-400' : 'hover:bg-gray-100 text-gray-500'}`}><Archive size={14} /></button>
-                  )}
-                  <button onClick={e => { e.stopPropagation(); setDocToDelete(doc); }} className={`p-1.5 rounded-lg ${darkMode ? 'hover:bg-gray-700 text-red-400' : 'hover:bg-red-50 text-red-500'}`}><Trash2 size={14} /></button>
+                  ))}
+                  {hasPerm(state, 'delete') && <button onClick={e => { e.stopPropagation(); setDocToDelete(doc); }} className={`p-1.5 rounded-lg ${darkMode ? 'hover:bg-gray-700 text-red-400' : 'hover:bg-red-50 text-red-500'}`}><Trash2 size={14} /></button>}
                 </div>
               </div>
             </div>
@@ -687,7 +727,7 @@ export default function DocumentManagement() {
                 <p className={`text-sm font-medium ${darkMode ? 'text-gray-300' : 'text-gray-600'}`}>
                   Drag & drop file here, or click to browse
                 </p>
-                <p className={`text-xs mt-1 ${darkMode ? 'text-gray-500' : 'text-gray-400'}`}>PDF, Word, Excel, PowerPoint, Images, ZIP</p>
+                <p className={`text-xs mt-1 ${darkMode ? 'text-gray-500' : 'text-gray-400'}`}>PDF, Word, Excel, PowerPoint, Images, ZIP / RAR / 7Z - up to {MAX_UPLOAD_MB} MB</p>
                 {form.fileName && (
                   <div className={`mt-3 inline-flex items-center gap-2 px-3 py-1.5 rounded-lg ${darkMode ? 'bg-gray-700' : 'bg-gray-100'}`}>
                     <span className="text-sm">{getFileIcon(form.fileType)}</span>
@@ -699,7 +739,7 @@ export default function DocumentManagement() {
                   </div>
                 )}
                 <input ref={fileInputRef} type="file" className="hidden" onChange={handleFileSelect}
-                  accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.jpg,.jpeg,.png,.zip,.rar" />
+                  accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.jpg,.jpeg,.png,.zip,.rar,.7z,.gz,.tar" />
               </div>
             )}
 
@@ -880,6 +920,7 @@ export default function DocumentManagement() {
                   <h3 className={`text-xl font-bold ${darkMode ? 'text-white' : 'text-gray-900'}`}>{viewDoc.title}</h3>
                   <div className="flex items-center gap-2 mt-1">
                     <span className="font-mono text-sm text-blue-500">{viewDoc.documentNumber}</span>
+                    <DriveBadge onDrive={viewDoc.onDrive} />
                     {status && <Badge text={status.value} color="#6366f1" />}
                     {viewDoc.isArchived && <Badge text="Archived" color="#6b7280" />}
                   </div>
@@ -920,15 +961,15 @@ export default function DocumentManagement() {
                 </div>
               )}
               <div className="flex gap-3">
-                <button onClick={() => handlePreview(viewDoc)} className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium border ${darkMode ? 'border-gray-600 text-gray-300 hover:bg-gray-700' : 'border-gray-300 text-gray-700 hover:bg-gray-50'}`}>
+                {hasPerm(state, 'view') && <button onClick={() => handlePreview(viewDoc)} className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium border ${darkMode ? 'border-gray-600 text-gray-300 hover:bg-gray-700' : 'border-gray-300 text-gray-700 hover:bg-gray-50'}`}>
                   <Eye size={16} /> Preview
-                </button>
-                <button onClick={() => handleDownload(viewDoc)} className="flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-xl text-sm font-medium">
+                </button>}
+                {hasPerm(state, 'download') && <button onClick={() => handleDownload(viewDoc)} className="flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-xl text-sm font-medium">
                   <Download size={16} /> Download
-                </button>
-                <button onClick={() => { openEdit(viewDoc); setViewDoc(null); }} className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium border ${darkMode ? 'border-gray-600 text-gray-300 hover:bg-gray-700' : 'border-gray-300 text-gray-700 hover:bg-gray-50'}`}>
+                </button>}
+                {hasPerm(state, 'edit') && <button onClick={() => { openEdit(viewDoc); setViewDoc(null); }} className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium border ${darkMode ? 'border-gray-600 text-gray-300 hover:bg-gray-700' : 'border-gray-300 text-gray-700 hover:bg-gray-50'}`}>
                   <Edit3 size={16} /> Edit
-                </button>
+                </button>}
               </div>
             </div>
           );
@@ -957,7 +998,7 @@ export default function DocumentManagement() {
                 type="file"
                 multiple
                 className="hidden"
-                onChange={e => setBulkFiles(Array.from(e.target.files || []))}
+                onChange={async e => { const picked = Array.from(e.target.files || []); e.target.value = ''; const all = await expandZips(picked); setBulkFiles(all.filter(f => !tooBig(f))); }}
               />
               <button
                 onClick={() => bulkFileInputRef.current?.click()}
@@ -968,7 +1009,7 @@ export default function DocumentManagement() {
               >
                 <Upload size={32} className="mx-auto mb-3 opacity-60" />
                 <p className="font-semibold text-sm">Select files (multiple)</p>
-                <p className="text-xs mt-1 opacity-60">Click to browse — PDF, DOCX, XLSX, and images are all supported</p>
+                <p className="text-xs mt-1 opacity-60">Click to browse — PDF, DOCX, XLSX, images and ZIP files (opened, every file becomes a document) are supported (up to {MAX_UPLOAD_MB} MB each)</p>
               </button>
               {bulkFiles.length > 0 && (
                 <div className="mt-3 space-y-1.5 max-h-40 overflow-y-auto pr-1">

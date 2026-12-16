@@ -1,5 +1,9 @@
 'use client'
 
+import AssigneePicker from './AssigneePicker';
+import WarrantyBadge from './WarrantyBadge';
+import RequiredDocsChecklist from './RequiredDocsChecklist';
+import { parseWarranty, requiredWarrantyOf } from './warranty';
 import React, { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
 import {
@@ -10,10 +14,13 @@ import {
 import { useApp } from '../../store/AppContext';
 import toast from 'react-hot-toast';
 import {
-  pdfUrl, extractGemId, sanitizeHtml, renderMdParts,
+  pdfUrl, extractGemId, renderMdParts,
   extractBuyerInfo, extractTermsAndConditions, getBidTheme,
 } from './utils';
+import SafeHtml from './SafeHtml';
+import { hasTabAccess } from '../../utils/permissions';
 import type { AnalysisResult, SavedBid } from './types';
+import { notifyDriveWarning } from '../../utils/driveWarning';
 
 interface Props {
   savedBids: SavedBid[];
@@ -50,7 +57,7 @@ export default function BidAnalyserTab({
   // Save modal state
   const [bidIdDuplicate, setBidIdDuplicate] = useState(false);
   const [showSaveModal, setShowSaveModal] = useState(false);
-  const [saveForm, setSaveForm]           = useState({ title: '', gemOrderId: '', offeredProduct: '', assignedTo: '', categoryCode: '' });
+  const [saveForm, setSaveForm]           = useState({ title: '', gemOrderId: '', offeredProduct: '', assignedTo: '', categoryCode: '', firmId: '' });
   const [productName, setProductName]     = useState('');
   const [fetchingProduct, setFetchingProduct] = useState(false);
   const [productComparison, setProductComparison] = useState<{ parameter: string; required: string; offered: string; match: string }[]>([]);
@@ -125,6 +132,7 @@ export default function BidAnalyserTab({
       } else {
         toast.success('Analysis complete!', { id: tid });
       }
+      notifyDriveWarning(res.data);
       setAnalysis(res.data);
       if (fileInputRef.current) fileInputRef.current.value = '';
     } catch (err: any) {
@@ -170,6 +178,7 @@ export default function BidAnalyserTab({
       offeredProduct: '',
       assignedTo: '',
       categoryCode: matchedCat?.id || '',
+      firmId: '',
     });
     setProductName('');
     setProductComparison([]);
@@ -236,6 +245,7 @@ export default function BidAnalyserTab({
         parameters: analysis.parameters,
         offeredProduct: offered || null,
         categoryCode: saveForm.categoryCode || null,
+        firmId: saveForm.firmId || null,
         buyerTerms: analysis.buyerTerms || null,
         bidStatus: null
       });
@@ -244,7 +254,8 @@ export default function BidAnalyserTab({
       setAnalysis(null);
       setOverviewHtml(''); setDetailHtml('');
       setBidId('');
-      setActiveTab('saved');
+      // Only jump to Saved Bids if this user may open it (otherwise they would be bounced to the dashboard).
+      if (hasTabAccess(state, 'saved-bids')) setActiveTab('saved');
     } catch {
       toast.error('Failed to save bid');
     } finally {
@@ -409,6 +420,12 @@ export default function BidAnalyserTab({
             </div>
           </div>
 
+          {/* Highlights: warranty asked + compulsory documents (red until uploaded under Bid Submission Files) */}
+          <div className="px-6 pt-5 space-y-3">
+            <WarrantyBadge required={requiredWarrantyOf(analysis.parameters, analysis.buyerTerms)} offered={null} />
+            <RequiredDocsChecklist detailsText={analysis.parameters?.find(p => /^document details$/i.test(p.name))?.value} uploaded={[]} darkMode={darkMode} />
+          </div>
+
           {/* Parameters Table */}
           {analysis.parameters && analysis.parameters.length > 0 && (
             <div className="px-6 pt-5 pb-2">
@@ -502,8 +519,8 @@ export default function BidAnalyserTab({
 
           {showDetail && (overviewHtml || detailHtml) && (
             <div className={`border-t mx-0 px-8 py-6 ${darkMode ? 'border-gray-700' : 'border-gray-100'}`}>
-              {overviewHtml && <div className="bid-markdown mb-6" dangerouslySetInnerHTML={{ __html: sanitizeHtml(overviewHtml) }} />}
-              {detailHtml && <div className="bid-markdown" dangerouslySetInnerHTML={{ __html: sanitizeHtml(detailHtml) }} />}
+              {overviewHtml && <SafeHtml className="bid-markdown mb-6" html={overviewHtml} />}
+              {detailHtml && <SafeHtml className="bid-markdown" html={detailHtml} />}
             </div>
           )}
 
@@ -917,6 +934,9 @@ export default function BidAnalyserTab({
                   placeholder="Fetch details via AI or enter manually — Make, Model, Specifications..."
                   className={`${inputClass} min-h-[100px] max-h-[200px] resize-y text-xs font-mono`}
                 />
+                <div className="mt-2">
+                  <WarrantyBadge required={requiredWarrantyOf(analysis?.parameters, analysis?.buyerTerms)} offered={parseWarranty(saveForm.offeredProduct)} />
+                </div>
 
                 {productComparison.length > 0 && (() => {
                   let score = 0;
@@ -1011,19 +1031,29 @@ export default function BidAnalyserTab({
                     <label className={`block text-xs font-semibold mb-1.5 ${textSecondary}`}>
                       Assign To <span className={`font-normal ${textSecondary}`}>(optional)</span>
                     </label>
-                    <select
+                    <AssigneePicker
+                      names={state.users.filter(u => u.isActive !== false).map(u => u.fullName || u.username)}
                       value={saveForm.assignedTo}
-                      onChange={e => setSaveForm(p => ({ ...p, assignedTo: e.target.value }))}
-                      className={inputClass}
-                    >
-                      <option value="">— Unassigned —</option>
-                      {state.users.filter(u => u.isActive !== false).map(u => (
-                        <option key={u.id} value={u.fullName || u.username}>{u.fullName || u.username}</option>
-                      ))}
-                    </select>
-                    {saveForm.assignedTo && <p className="text-xs text-blue-500 mt-1"> Assigned to {saveForm.assignedTo}</p>}
+                      onChange={v => setSaveForm(p => ({ ...p, assignedTo: v }))}
+                      darkMode={darkMode}
+                    />
+                    {saveForm.assignedTo && <p className="text-xs text-blue-500 mt-1"> Assigned to {saveForm.assignedTo === 'All Users' ? 'all users' : saveForm.assignedTo}</p>}
                   </div>
                 )}
+              </div>
+
+              <div>
+                <label className={`block text-xs font-semibold mb-1.5 ${textSecondary}`}>Firm (bidding firm)</label>
+                <select
+                  value={saveForm.firmId}
+                  onChange={e => setSaveForm(p => ({ ...p, firmId: e.target.value }))}
+                  className={inputClass}
+                >
+                  <option value="">— Not linked —</option>
+                  {state.firms.filter(f => f.isActive !== false).map(f => (
+                    <option key={f.id} value={f.id}>{f.name}</option>
+                  ))}
+                </select>
               </div>
 
               <div>

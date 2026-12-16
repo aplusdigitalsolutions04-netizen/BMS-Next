@@ -16,6 +16,15 @@ export const isAdmin = async (req: NextRequest): Promise<boolean> => (await curr
 
 export const forbidden = () => NextResponse.json({ error: 'Only an Admin can change or view the courier settings.' }, { status: 403 })
 
+// Same names the main branch exposes (it uses lib/auth.ts there), so routes can be shared between both.
+export async function requireCourierAdmin(req: NextRequest): Promise<{ userName: string } | NextResponse> {
+  if (!(await isAdmin(req))) return forbidden()
+  return { userName: await actorName(req) }
+}
+export async function requireCourier(req: NextRequest): Promise<{ userName: string } | NextResponse> {
+  return { userName: await actorName(req) }
+}
+
 /** One JSON error shape for the UI: { error, problems? } with the right status. */
 export function failure(err: unknown, logLabel: string): NextResponse {
   const e = err as ApiFailure

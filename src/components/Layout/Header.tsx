@@ -1,31 +1,29 @@
 'use client'
 
 import { useApp } from '../../store/AppContext';
-import { Search, Bell, Moon, Sun, LogOut, User, Menu, Sparkles } from 'lucide-react';
+import { Search, Bell, Moon, Sun, LogOut, User, Menu, ChevronDown, Settings as SettingsIcon } from 'lucide-react';
 import { logAudit } from '../../utils/auditLogger';
 import { useState, useRef, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import branding from '../../config/branding';
 import { menuItems } from './Sidebar';
 import CommandPalette from './CommandPalette';
-import { useUiTheme, setUiTheme } from '../../hooks/useUiTheme';
 
 export default function Header({ onMenuClick }: { onMenuClick?: () => void }) {
   const { state, dispatch } = useApp();
   const router = useRouter();
   const { darkMode, currentUser, notifications, globalSearch, currentView } = state;
-  const extraTitles: Record<string, string> = { notifications: 'Notifications', 'google-drive': 'Google Drive', profile: 'My Profile' };
+  const extraTitles: Record<string, string> = { notifications: 'Notifications', 'google-drive': 'Google Drive', profile: 'My Profile', preferences: 'Preferences' };
   const pageTitle = extraTitles[currentView] || menuItems.find(m => m.id === currentView)?.label?.trim() || 'Dashboard';
   const appLabel = state.systemSettings?.appName || branding.appName;
   // Small line under the title: which sidebar group this page lives in (Bids, Firm, Settings...).
-  const groupLabels: Record<string, string> = { Main: 'Overview', Firm: 'Firm', Bid: 'Bids', DirectLink: 'Tools', Sheets: 'Tools', Courier: 'Courier', Masters: 'Masters', Admin: 'Admin', Standalone: 'Review', System: 'Settings' };
-  const section = currentView === 'notifications' || currentView === 'google-drive' ? 'System' : menuItems.find(m => m.id === currentView)?.section;
+  const groupLabels: Record<string, string> = { Main: 'Overview', Firm: 'Firm', 'Bid Process': 'Bid Process', Bid: 'More Bid Tools', Tools: 'Sheets & Tools', Courier: 'Courier', Masters: 'Masters', Admin: 'Admin', Standalone: 'Review', System: 'Settings' };
+  const section = currentView === 'notifications' || currentView === 'google-drive' || currentView === 'preferences' ? 'System' : menuItems.find(m => m.id === currentView)?.section;
   const crumb = section ? groupLabels[section] : appLabel;
   const unreadCount = notifications.filter(n => !n.isRead).length;
   const [showNotifDrop, setShowNotifDrop] = useState(false);
   const [showUserDrop, setShowUserDrop] = useState(false);
   const [showPalette, setShowPalette] = useState(false);
-  const uiTheme = useUiTheme();
   // Local input state -- typing here must NOT re-render the whole app on every keystroke.
   // We only push to global state when the user actually searches (Enter).
   const [searchText, setSearchText] = useState(globalSearch);
@@ -118,20 +116,6 @@ export default function Header({ onMenuClick }: { onMenuClick?: () => void }) {
         >
           <Search size={20} />
         </button>
-        {/* Look: light glass <-> flat (light mode only) */}
-        {!darkMode && (
-          <button
-            onClick={() => setUiTheme(uiTheme === 'glass' ? 'flat' : 'glass')}
-            title={uiTheme === 'glass' ? 'Switch to flat look' : 'Switch to glass look'}
-            aria-label="Switch look"
-            className={`hidden sm:inline-flex p-2.5 rounded-xl transition ${
-              uiTheme === 'glass' ? 'text-amber-700 hover:bg-amber-50' : 'text-gray-500 hover:bg-gray-100'
-            }`}
-          >
-            <Sparkles size={20} />
-          </button>
-        )}
-
         {/* Dark Mode Toggle */}
         <button
           onClick={() => dispatch({ type: 'TOGGLE_DARK_MODE' })}
@@ -218,6 +202,8 @@ export default function Header({ onMenuClick }: { onMenuClick?: () => void }) {
         <div ref={userRef} className="relative">
           <button
             onClick={() => setShowUserDrop(!showUserDrop)}
+            aria-expanded={showUserDrop}
+            aria-label="Account options"
             className={`flex items-center gap-3 pl-1.5 pr-1.5 sm:pl-3 sm:pr-4 py-1.5 rounded-xl transition ${
               darkMode ? 'hover:bg-gray-800' : 'hover:bg-gray-100'
             }`}
@@ -234,18 +220,24 @@ export default function Header({ onMenuClick }: { onMenuClick?: () => void }) {
               <p className={`text-sm font-semibold ${darkMode ? 'text-white' : 'text-gray-900'}`}>{currentUser.fullName}</p>
               <p className={`text-[11px] ${darkMode ? 'text-gray-500' : 'text-gray-400'}`}>{role?.name || 'User'}</p>
             </div>
+            <ChevronDown size={14} aria-hidden className={`account-chevron hidden sm:block ${darkMode ? 'text-gray-500' : 'text-gray-400'}`} />
           </button>
 
           {showUserDrop && (
             <div className={`absolute right-0 top-14 w-56 rounded-2xl shadow-2xl border z-50 py-2 animate-pop-in ${
               darkMode ? 'bg-gray-800 border-gray-700' : 'bg-white border-gray-200'
             }`}>
+              <div className="px-4 py-2.5">
+                <p className={`text-sm font-semibold truncate ${darkMode ? 'text-white' : 'text-gray-900'}`}>{currentUser.fullName}</p>
+                <p className={`text-[11px] truncate ${darkMode ? 'text-gray-500' : 'text-gray-500'}`}>{role?.name || 'User'}</p>
+              </div>
+              <hr className={`my-1 ${darkMode ? 'border-gray-700' : 'border-gray-100'}`} />
               <button 
                 onClick={() => { router.push('/profile'); setShowUserDrop(false); }}
                 className={`w-full flex items-center gap-3 px-4 py-2.5 text-sm ${
                 darkMode ? 'text-gray-300 hover:bg-gray-700' : 'text-gray-700 hover:bg-gray-50'
               }`}>
-                <User size={16} /> Profile
+                <User size={16} /> My Profile
               </button>
               <button
                 onClick={() => { router.push('/settings'); setShowUserDrop(false); }}
@@ -253,7 +245,23 @@ export default function Header({ onMenuClick }: { onMenuClick?: () => void }) {
                   darkMode ? 'text-gray-300 hover:bg-gray-700' : 'text-gray-700 hover:bg-gray-50'
                 }`}
               >
-                <Search size={16} /> Settings
+                <SettingsIcon size={16} /> Account Settings
+              </button>
+              <button
+                onClick={() => { router.push('/notifications'); setShowUserDrop(false); }}
+                className={`w-full flex items-center gap-3 px-4 py-2.5 text-sm ${
+                  darkMode ? 'text-gray-300 hover:bg-gray-700' : 'text-gray-700 hover:bg-gray-50'
+                }`}
+              >
+                <Bell size={16} /> Notifications
+              </button>
+              <button
+                onClick={() => { dispatch({ type: 'TOGGLE_DARK_MODE' }); setShowUserDrop(false); }}
+                className={`w-full flex items-center gap-3 px-4 py-2.5 text-sm ${
+                  darkMode ? 'text-gray-300 hover:bg-gray-700' : 'text-gray-700 hover:bg-gray-50'
+                }`}
+              >
+                {darkMode ? <Sun size={16} /> : <Moon size={16} />} Switch Appearance
               </button>
               <hr className={`my-1 ${darkMode ? 'border-gray-700' : 'border-gray-100'}`} />
               <button 

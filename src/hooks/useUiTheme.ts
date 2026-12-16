@@ -9,7 +9,8 @@ const KEY = 'uiTheme';
 const EVT = 'ui-theme-change';
 
 function read(): UiTheme {
-  try { return localStorage.getItem(KEY) === 'flat' ? 'flat' : 'glass'; } catch { return 'glass'; }
+  // The Emerald glass look is the only look now (the glass/flat switch was removed).
+  return 'glass';
 }
 function subscribe(cb: () => void) {
   window.addEventListener(EVT, cb);

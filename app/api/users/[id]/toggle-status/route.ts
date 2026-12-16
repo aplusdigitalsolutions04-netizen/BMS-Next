@@ -1,11 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { query } from '@/lib/db'
+import { requireAdminOnly } from '@/lib/access'
 
 export async function PATCH(
-  _req: NextRequest,
+  req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const denied = await requireAdminOnly(req)
+    if (denied) return denied
     const { id } = await params
     const rows = await query<Record<string, unknown>>(`SELECT isActive FROM user WHERE id = ?`, [id])
     if (rows.length === 0) return NextResponse.json({ error: 'User not found' }, { status: 404 })

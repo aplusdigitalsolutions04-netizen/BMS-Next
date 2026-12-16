@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { requirePerm } from '@/lib/access'
 import { query } from '@/lib/db'
 import getPool from '@/lib/db'
 import { dispatchNotification } from '@/lib/email'
@@ -49,6 +50,8 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
+    const denied = await requirePerm(req, 'create')
+    if (denied) return denied
     const body = await req.json()
     const {
       firmCode, name, panNumber, gstNumber, cinNumber, gemSellerId, firmTypeCode,

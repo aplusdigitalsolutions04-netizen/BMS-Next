@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { requirePerm } from '@/lib/access'
 import { query } from '@/lib/db'
 
 export async function PATCH(
@@ -6,6 +7,8 @@ export async function PATCH(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const denied = await requirePerm(req, 'approve')
+    if (denied) return denied
     const { id } = await params
     const { action, note, reviewedBy } = await req.json()
 

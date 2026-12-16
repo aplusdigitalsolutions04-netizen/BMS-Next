@@ -178,12 +178,58 @@ async function ensureTables() {
     // and builds /uploads/<filename> URLs from) to the Google Drive file that actually holds
     // the bytes -- see lib/uploads.ts and lib/googleDrive.ts.
     `CREATE TABLE IF NOT EXISTS \`drive_files\` (
-      id INT AUTO_INCREMENT PRIMARY KEY,
+      id VARCHAR(36) PRIMARY KEY,
       filename VARCHAR(255) NOT NULL UNIQUE,
       driveFileId VARCHAR(255) NOT NULL,
       mimetype VARCHAR(255),
       size BIGINT,
       createdOn DATETIME DEFAULT CURRENT_TIMESTAMP
+    )`,
+    // Discussion thread inside a saved bid. mentions = JSON [{id,name}] of the people tagged.
+    // Weekly reports built by the automation job (or "Generate now"): the numbers behind the charts, as JSON
+    `CREATE TABLE IF NOT EXISTS \`weekly_report\` (
+      id VARCHAR(36) PRIMARY KEY,
+      periodFrom DATE NOT NULL,
+      periodTo DATE NOT NULL,
+      createdOn DATETIME DEFAULT CURRENT_TIMESTAMP,
+      createdBy VARCHAR(255) NULL,
+      emailed TINYINT(1) NOT NULL DEFAULT 0,
+      data LONGTEXT NOT NULL,
+      INDEX idx_created (createdOn)
+    )`,
+    // When each user last opened a bid's chat (drives the unread badge)
+    `CREATE TABLE IF NOT EXISTS \`bid_chat_read\` (
+      userId VARCHAR(255) NOT NULL,
+      bidId VARCHAR(255) NOT NULL,
+      lastReadOn DATETIME NOT NULL,
+      PRIMARY KEY (userId, bidId)
+    )`,
+    // A bid's team, in working order. One member is 'active' (the current assignee), earlier ones 'done', the rest 'waiting'.
+    `CREATE TABLE IF NOT EXISTS \`bid_team\` (
+      id VARCHAR(36) PRIMARY KEY,
+      bidId VARCHAR(255) NOT NULL,
+      userId VARCHAR(255) NOT NULL,
+      userName VARCHAR(255) NOT NULL,
+      position INT NOT NULL DEFAULT 0,
+      status VARCHAR(10) NOT NULL DEFAULT 'waiting',
+      startedOn DATETIME NULL,
+      doneOn DATETIME NULL,
+      note TEXT NULL,
+      UNIQUE KEY uq_bid_user (bidId, userId),
+      INDEX idx_bid (bidId)
+    )`,
+    `CREATE TABLE IF NOT EXISTS \`bid_message\` (
+      id VARCHAR(36) PRIMARY KEY,
+      bidId VARCHAR(255) NOT NULL,
+      senderId VARCHAR(255) NOT NULL,
+      senderName VARCHAR(255) NOT NULL,
+      message TEXT NOT NULL,
+      mentions TEXT,
+      isPinned TINYINT(1) NOT NULL DEFAULT 0,
+      pinnedBy VARCHAR(255) NULL,
+      isDeleted TINYINT(1) NOT NULL DEFAULT 0,
+      createdOn DATETIME DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_bid (bidId, createdOn)
     )`,
     // Stores the one admin Google account's OAuth refresh token that authorizes every
     // Drive upload/download -- see lib/googleDrive.ts.
@@ -209,6 +255,12 @@ async function ensureColumns() {
     // Previous fixes
     'ALTER TABLE `user` ADD COLUMN isDeleted TINYINT(1) DEFAULT 0',
     'ALTER TABLE `notification` ADD COLUMN isDeleted TINYINT(1) DEFAULT 0',
+    // NULL = shown to everyone (existing behaviour); a user id = only that person sees it (e.g. a bid-chat tag)
+    'ALTER TABLE `notification` ADD COLUMN userId VARCHAR(255) NULL',
+    // Bid chat: which document a message is about, and what is wrong with it
+    'ALTER TABLE `bid_message` ADD COLUMN documentId VARCHAR(255) NULL',
+    'ALTER TABLE `bid_message` ADD COLUMN documentTitle VARCHAR(500) NULL',
+    'ALTER TABLE `bid_message` ADD COLUMN issueType VARCHAR(30) NULL',
     'ALTER TABLE `template` ADD COLUMN isDeleted TINYINT(1) DEFAULT 0',
     // Master data fixes
     'ALTER TABLE `masterdata` ADD COLUMN isDeleted TINYINT(1) DEFAULT 0',
@@ -225,11 +277,28 @@ async function ensureColumns() {
     'ALTER TABLE `biddocument` ADD COLUMN bidStatus VARCHAR(50) DEFAULT NULL',
     // Column already existed with an old default ("PENDING") on running databases -- drop it.
     'ALTER TABLE `biddocument` MODIFY COLUMN bidStatus VARCHAR(50) DEFAULT NULL',
+    // bid completion (Bid Status page)
+    'ALTER TABLE `biddocument` ADD COLUMN isCompleted TINYINT(1) NOT NULL DEFAULT 0',
+    'ALTER TABLE `biddocument` ADD COLUMN completedOn DATETIME NULL',
+    'ALTER TABLE `biddocument` ADD COLUMN completedBy VARCHAR(128) NULL',
+    // a bid can be assigned to several users (names joined with ", ")
+    'ALTER TABLE `biddocument` MODIFY COLUMN uploadedBy VARCHAR(1000) DEFAULT NULL',
     // Persist the regex-cleaned "Buyer Added Bid Specific Terms & Conditions" text (footer/disclaimer/page-number stripped)
     // so document generation from the Saved Bids tab uses the same clean source as generating right after analysis.
     'ALTER TABLE `biddocument` ADD COLUMN buyerTerms TEXT',
+    // Structured bid fields -- previously only free-text AI parameters, which made deadline
+    // reminders, firm-wise reports and EMD/value totals impossible. Filled automatically from
+    // the AI parameters on save (lib/bidFields.ts) and editable afterwards.
+    'ALTER TABLE `biddocument` ADD COLUMN firmId VARCHAR(255) NULL',
+    'ALTER TABLE `biddocument` ADD COLUMN bidEndDate DATETIME NULL',
+    'ALTER TABLE `biddocument` ADD COLUMN emdAmount DECIMAL(15,2) NULL',
+    'ALTER TABLE `biddocument` ADD COLUMN epbgAmount DECIMAL(15,2) NULL',
+    'ALTER TABLE `biddocument` ADD COLUMN bidValue DECIMAL(15,2) NULL',
+    'ALTER TABLE `biddocument` ADD COLUMN department VARCHAR(255) NULL',
     // Document & DocumentMeta fixes
     'ALTER TABLE `document` ADD COLUMN bidDocumentId VARCHAR(255)',
+    // Copies of one uploaded file placed in several bids share this id ("Shared in N bids")
+    'ALTER TABLE `document` ADD COLUMN shareGroup VARCHAR(36) NULL',
     // Documents uploaded against a bid (via Bid Documents tab) have no firmId -- make it nullable
     'ALTER TABLE `document` MODIFY COLUMN firmId VARCHAR(255) NULL',
     'ALTER TABLE `documentmeta` ADD COLUMN approvalStatus VARCHAR(50) DEFAULT "PENDING"',
@@ -410,6 +479,20 @@ async function ensureProcedures() {
 
 // Seed the master-data groups used by Direct Link (item category + client), so the
 // generic /api/master/[groupCode] endpoints work for them out of the box.
+// One time: the new "Bid Discussion" tab is switched on for every role that already has Saved Bids, so existing
+// teams get it without an Admin ticking it role by role. Never repeated, so an Admin can still switch it off later.
+async function grantBidDiscussionTabOnce() {
+  await getPool().execute(`CREATE TABLE IF NOT EXISTS app_setting (k VARCHAR(80) NOT NULL PRIMARY KEY, v TEXT NULL, updatedAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`)
+  const [done] = await getPool().execute(`SELECT v FROM app_setting WHERE k = 'migrated_bid_discussion_tab'`)
+  if ((done as unknown[]).length) return
+  await getPool().execute(
+    `UPDATE masterdata SET metadata = JSON_ARRAY_APPEND(metadata, '$', 'tab:bid-discussion')
+     WHERE groupCode = 'ROLES' AND isDeleted = 0 AND JSON_VALID(metadata)
+       AND JSON_CONTAINS(metadata, '"tab:saved-bids"') AND NOT JSON_CONTAINS(metadata, '"tab:bid-discussion"')`
+  )
+  await getPool().execute(`INSERT INTO app_setting (k, v) VALUES ('migrated_bid_discussion_tab', '1')`)
+}
+
 async function ensureSeedData() {
   const groups: [string, string, string][] = [
     ['ITEM_CATEGORY', 'ITEM CATEGORY', 'Categories for Direct Link product entries'],
@@ -462,6 +545,18 @@ async function ensureSeedData() {
   }
 }
 
+// Turns a table's numeric auto-increment `id` into a GUID (VARCHAR(36)): the column type is changed and every
+// existing row gets its own new GUID. Does nothing when the table is missing or already uses text ids, so it is safe
+// to call on every start. New rows must be given an id by the code that inserts them (crypto.randomUUID()).
+export async function migrateIdToGuid(table: string): Promise<void> {
+  const cols = await query<{ DATA_TYPE: string }>(
+    `SELECT DATA_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = 'id'`, [table])
+  if (!cols.length || /char/i.test(cols[0].DATA_TYPE)) return
+  await query(`ALTER TABLE \`${table}\` MODIFY \`id\` VARCHAR(36) NOT NULL`)
+  const r: any = await query(`UPDATE \`${table}\` SET id = UUID()`)
+  console.log(`[db init] ${table}: ids converted to GUIDs (${r?.affectedRows ?? 0} rows)`)
+}
+
 // Fetch the allowed bid status codes from masterdata (BID_STATUS group) so the
 // valid set lives in the database rather than being hardcoded in route handlers.
 export async function getBidStatusCodes(): Promise<string[]> {
@@ -485,7 +580,20 @@ export async function getBidStatusCodes(): Promise<string[]> {
 // the whole build the instant DATABASE_URL is missing.
 const globalForInit = global as unknown as { __dbInitPromise?: Promise<void> }
 if (process.env.DATABASE_URL) {
-  globalForInit.__dbInitPromise ??= ensureTables().then(() => ensureColumns()).then(() => ensureProcedures()).then(() => ensureSeedData())
+  // ensureProcedures is DROP + CREATE, so two processes booting at once (build workers, multiple
+// app instances) can collide with "already exists" -- the other process has just created it,
+// which is the desired end state, so that failure must not abort the rest of the chain.
+globalForInit.__dbInitPromise ??= ensureTables()
+    .then(() => ensureColumns())
+    .then(async () => { for (const t of ['bid_parameters', 'drive_files']) await migrateIdToGuid(t).catch((e) => console.error(`[db init] GUID migration of ${t} failed:`, e?.message || e)) })
+    .then(() => ensureProcedures().catch((err) => console.error('[db init] procedures step skipped:', err?.message || err)))
+    .then(() => ensureSeedData())
+    .then(() => grantBidDiscussionTabOnce().catch((err) => console.error('[db init] bid-discussion grant skipped:', err?.message || err)))
+    .then(async () => {
+      const { backfillBidFields } = await import('./bidFields')
+      const n = await backfillBidFields()
+      if (n > 0) console.log(`[db init] backfilled structured fields on ${n} existing bid(s)`)
+    })
   globalForInit.__dbInitPromise.catch((err) => console.error('[db init] startup migration failed:', err))
 }
 

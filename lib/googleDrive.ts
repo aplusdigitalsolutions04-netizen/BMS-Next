@@ -75,6 +75,28 @@ async function getDriveClient() {
   return driveClient
 }
 
+// Drive intermittently answers 429/5xx or drops the connection (especially during a bulk
+// upload). Those are worth a couple of quick retries; auth/permission errors are not.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function withRetry<T>(fn: () => Promise<T>, attempts = 3): Promise<T> {
+  let lastErr: unknown
+  for (let i = 0; i < attempts; i++) {
+    try {
+      return await fn()
+    } catch (err) {
+      lastErr = err
+      const e = err as { code?: number | string; status?: number; response?: { status?: number } }
+      const status = Number(e.response?.status ?? e.status ?? e.code)
+      const transient =
+        status === 429 || status === 408 || (status >= 500 && status < 600) ||
+        ['ECONNRESET', 'ETIMEDOUT', 'EAI_AGAIN', 'ENOTFOUND', 'ECONNREFUSED', 'EPIPE'].includes(String(e.code))
+      if (!transient || i === attempts - 1) break
+      await new Promise((r) => setTimeout(r, 600 * 2 ** i))
+    }
+  }
+  throw lastErr
+}
+
 function rootFolderId(): string {
   const id = process.env.GOOGLE_DRIVE_FOLDER_ID
   if (!id) throw new Error('GOOGLE_DRIVE_FOLDER_ID is not configured')
@@ -94,20 +116,20 @@ export async function findOrCreateFolder(name: string, parentId?: string): Promi
 
   const drive = await getDriveClient()
   const escapedName = name.replace(/'/g, "\\'")
-  const res = await drive.files.list({
+  const res = await withRetry<any>(() => drive.files.list({
     q: `'${parent}' in parents and mimeType='application/vnd.google-apps.folder' and name='${escapedName}' and trashed=false`,
     fields: 'files(id, name)',
     supportsAllDrives: true,
     includeItemsFromAllDrives: true,
-  })
+  }))
 
   let folderId: string | undefined = res.data.files?.[0]?.id
   if (!folderId) {
-    const created = await drive.files.create({
+    const created = await withRetry<any>(() => drive.files.create({
       requestBody: { name, mimeType: 'application/vnd.google-apps.folder', parents: [parent] },
       fields: 'id',
       supportsAllDrives: true,
-    })
+    }))
     folderId = created.data.id
   }
 
@@ -117,12 +139,13 @@ export async function findOrCreateFolder(name: string, parentId?: string): Promi
 
 export async function uploadFileToDrive(buffer: Buffer, filename: string, mimeType?: string, parentFolderId?: string) {
   const drive = await getDriveClient()
-  const res = await drive.files.create({
+  // The stream is single-use, so each attempt builds a fresh one from the buffer.
+  const res = await withRetry<any>(() => drive.files.create({
     requestBody: { name: filename, parents: [parentFolderId || rootFolderId()] },
     media: { mimeType: mimeType || 'application/octet-stream', body: Readable.from(buffer) },
     fields: 'id, name, mimeType',
     supportsAllDrives: true,
-  })
+  }))
   return { id: res.data.id as string, name: res.data.name as string, mimeType: res.data.mimeType as string }
 }
 
@@ -139,10 +162,10 @@ export async function updateDriveFileContent(fileId: string, buffer: Buffer, mim
 
 export async function downloadDriveFile(fileId: string): Promise<Buffer> {
   const drive = await getDriveClient()
-  const res = await drive.files.get(
+  const res = await withRetry<any>(() => drive.files.get(
     { fileId, alt: 'media', supportsAllDrives: true },
     { responseType: 'arraybuffer' }
-  )
+  ))
   return Buffer.from(res.data as ArrayBuffer)
 }
 

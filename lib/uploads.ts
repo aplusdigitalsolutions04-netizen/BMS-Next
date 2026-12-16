@@ -66,34 +66,55 @@ export async function saveUploadedFile(
   file: File,
   fieldName: string,
   options: { folder?: string; companyName?: string | null } = {}
-): Promise<{ fileName: string; filePath: string; fileSize: number; fileType: string }> {
+): Promise<{ fileName: string; filePath: string; fileSize: number; fileType: string; onDrive: boolean; driveError: string | null }> {
   const unique = `${Date.now()}-${Math.round(Math.random() * 1e9)}`
   const safe = sanitizeFilename(file.name)
   const ext = path.extname(safe)
   const saveName = fieldName ? `${fieldName}-${unique}${ext}` : `${unique}-${safe}`
 
   const buffer = Buffer.from(await file.arrayBuffer())
-  await saveBufferAsUpload(buffer, saveName, file.type, options.folder, options.companyName)
+  const stored = await saveBufferAsUpload(buffer, saveName, file.type, options.folder, options.companyName)
 
   return {
     fileName: file.name,
     filePath: `/uploads/${saveName}`,
     fileSize: file.size,
     fileType: file.type,
+    onDrive: stored.onDrive,
+    driveError: stored.driveError,
   }
 }
 
 // Uploads a raw buffer to Drive under an already-decided filename and records it in
 // `drive_files`. Used by saveUploadedFile above, and by callers that build a file
 // server-side (e.g. a generated document's HTML) rather than receiving it from formData.
+//
+// If Google Drive is not set up, not connected, or fails (token expired, no internet, quota...) the upload is NOT
+// lost: the file is kept on this server's disk (uploads/) and the result says `onDrive: false` with the reason, so
+// the caller can warn the user. A file that is on disk but has no row in `drive_files` is "not on Drive"; the
+// "Migrate Existing Files" button in Settings > Google Drive moves such files to Drive later.
 export async function saveBufferAsUpload(buffer: Buffer, filename: string, mimetype?: string, folder?: string, companyName?: string | null) {
-  const parentFolderId = await resolveParentFolderId(folder, companyName)
-  const driveFile = await uploadFileToDrive(buffer, filename, mimetype, parentFolderId)
-  await query(
-    'INSERT INTO drive_files (filename, driveFileId, mimetype, size) VALUES (?, ?, ?, ?)',
-    [filename, driveFile.id, mimetype || null, buffer.length]
-  )
-  return { filename, size: buffer.length, mimetype }
+  let driveError: string | null = null
+  if (!process.env.GOOGLE_DRIVE_FOLDER_ID) {
+    driveError = 'Google Drive is not set up on this server.'
+  } else {
+    try {
+      const parentFolderId = await resolveParentFolderId(folder, companyName)
+      const driveFile = await uploadFileToDrive(buffer, filename, mimetype, parentFolderId)
+      await query(
+        'INSERT INTO drive_files (id, filename, driveFileId, mimetype, size) VALUES (?, ?, ?, ?, ?)',
+        [crypto.randomUUID(), filename, driveFile.id, mimetype || null, buffer.length]
+      )
+      return { filename, size: buffer.length, mimetype, onDrive: true, driveError: null as string | null }
+    } catch (err) {
+      driveError = (err as Error).message || 'Google Drive upload failed.'
+      console.error('[uploads] Google Drive upload failed, saving on local disk instead:', driveError)
+    }
+  }
+  // The /uploads route serves files from local disk first, so preview and download keep working.
+  ensureUploadsDir()
+  await fs.promises.writeFile(path.join(UPLOADS_DIR, path.basename(filename)), buffer)
+  return { filename, size: buffer.length, mimetype, onDrive: false, driveError }
 }
 
 // Overwrites a previously-uploaded file's content in place (same filename, same Drive file
@@ -102,6 +123,12 @@ export async function updateUploadedFileContent(filename: string, buffer: Buffer
   const safeName = path.basename(filename)
   const rows = await query<{ driveFileId: string }>('SELECT driveFileId FROM drive_files WHERE filename = ?', [safeName])
   if (!rows.length) {
+    // Not on Drive: it lives on local disk -- overwrite it there.
+    const local = path.join(UPLOADS_DIR, safeName)
+    if (local.startsWith(UPLOADS_DIR) && fs.existsSync(local)) {
+      await fs.promises.writeFile(local, buffer)
+      return
+    }
     throw new Error(`No uploaded file found for "${safeName}"`)
   }
   await updateDriveFileContent(rows[0].driveFileId, buffer, mimetype)
@@ -204,7 +231,8 @@ export async function migrateLocalFilesToDrive() {
     if (!filename || alreadyDoneSet.has(filename)) { skipped++; continue }
     try {
       const buffer = await fs.promises.readFile(path.join(UPLOADS_DIR, filename))
-      await saveBufferAsUpload(buffer, filename, guessMimeType(filename), folder, firmName)
+      const stored = await saveBufferAsUpload(buffer, filename, guessMimeType(filename), folder, firmName)
+      if (!stored.onDrive) throw new Error(stored.driveError || 'Google Drive upload failed')   // still only on local disk
       alreadyDoneSet.add(filename)
       migrated++
     } catch (err) {

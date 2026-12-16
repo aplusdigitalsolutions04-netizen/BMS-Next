@@ -7,9 +7,12 @@ import axios from 'axios';
 import { logAudit } from '../../utils/auditLogger';
 import NotificationCenter from '../Notifications/NotificationCenter';
 import GoogleDriveStatus from './GoogleDriveStatus';
+import Preferences from './Preferences';
+import UploadLimits from './UploadLimits';
+import AutomationSettings from './AutomationSettings';
 
-const viewToTab = (v: string): 'general' | 'notifications' | 'google-drive' =>
-  v === 'notifications' ? 'notifications' : v === 'google-drive' ? 'google-drive' : 'general';
+const viewToTab = (v: string): 'general' | 'notifications' | 'google-drive' | 'preferences' =>
+  v === 'notifications' ? 'notifications' : v === 'google-drive' ? 'google-drive' : v === 'preferences' ? 'preferences' : 'general';
 
 export default function Settings() {
   const { state, dispatch } = useApp();
@@ -17,12 +20,12 @@ export default function Settings() {
 
   // General, Notifications and Google Drive are listed under "Settings" in the sidebar, which is
   // the only tab switcher: the section shown here follows state.currentView.
-  const [activeTab, setActiveTabState] = useState<'general' | 'notifications' | 'google-drive'>(() =>
+  const [activeTab, setActiveTabState] = useState<'general' | 'notifications' | 'google-drive' | 'preferences'>(() =>
     typeof window === 'undefined' ? 'general' : viewToTab(state.currentView)
   );
 
   useEffect(() => {
-    if (state.currentView !== 'settings' && state.currentView !== 'notifications' && state.currentView !== 'google-drive') return;
+    if (state.currentView !== 'settings' && state.currentView !== 'notifications' && state.currentView !== 'google-drive' && state.currentView !== 'preferences') return;
     setActiveTabState(viewToTab(state.currentView));
   }, [state.currentView]);
 
@@ -183,6 +186,7 @@ export default function Settings() {
 
       {activeTab === 'notifications' && <NotificationCenter />}
       {activeTab === 'google-drive' && <GoogleDriveStatus />}
+      {activeTab === 'preferences' && <Preferences />}
 
       {activeTab === 'general' && (
       <>
@@ -191,6 +195,9 @@ export default function Settings() {
           {message}
         </div>
       )}
+
+      <UploadLimits />
+      <AutomationSettings />
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
 

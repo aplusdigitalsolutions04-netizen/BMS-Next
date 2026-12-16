@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { requirePerm } from '@/lib/access'
 import { query } from '@/lib/db'
 import { dispatchNotification } from '@/lib/email'
 
@@ -7,6 +8,8 @@ export async function PUT(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const denied = await requirePerm(req, 'edit')
+    if (denied) return denied
     const { id } = await params
     const body = await req.json()
     const {
@@ -60,6 +63,8 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const denied = await requirePerm(req, 'delete')
+    if (denied) return denied
     const { id } = await params
     const body = await req.json().catch(() => ({}))
     const [firmRow] = await query<Record<string, unknown>>(`SELECT name FROM firm WHERE id = ?`, [id])

@@ -4,9 +4,27 @@
     {
       "name": "bid-project",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "dev"],
+      "runtimeArgs": [
+        "run",
+        "dev"
+      ],
       "port": 3000,
       "autoPort": true
+    },
+    {
+      "name": "bid-project-test",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "node_modules/next/dist/bin/next",
+        "dev",
+        "-p",
+        "3100"
+      ],
+      "port": 3100,
+      "autoPort": false,
+      "env": {
+        "NEXT_DIST_DIR": ".next-test"
+      }
     }
   ]
 }

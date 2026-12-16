@@ -6,13 +6,13 @@ import { useRouter } from 'next/navigation';
 import { Search, CornerDownLeft, Bell, HardDrive, User as UserIcon } from 'lucide-react';
 import { useApp } from '../../store/AppContext';
 import { hasTabAccess } from '../../utils/permissions';
-import { menuItems } from './Sidebar';
+import { menuItems, HIDDEN_SECTIONS } from './Sidebar';
 import { NAV_START_EVENT } from './RouteProgress';
 
 interface Entry { id: string; label: string; group: string; icon: React.ReactNode }
 
 const GROUPS: Record<string, string> = {
-  Main: 'Overview', Firm: 'Firm', Bid: 'Bids', DirectLink: 'Tools', Sheets: 'Tools', Courier: 'Courier', Masters: 'Masters',
+  Main: 'Overview', Firm: 'Firm', 'Bid Process': 'Bid Process', Bid: 'More Bid Tools', Tools: 'Sheets & Tools', Courier: 'Courier', Masters: 'Masters',
   Admin: 'Admin', Standalone: 'Review', System: 'Settings',
 };
 
@@ -28,6 +28,7 @@ export default function CommandPalette({ open, onClose }: { open: boolean; onClo
 
   const entries: Entry[] = useMemo(() => {
     const list: Entry[] = menuItems
+      .filter(m => !HIDDEN_SECTIONS.includes(m.section))
       .filter(m => m.id === 'dashboard' || hasTabAccess(state, m.id))
       .map(m => ({ id: m.id, label: m.label.trim(), group: GROUPS[m.section] || m.section, icon: m.icon }));
     if (hasTabAccess(state, 'settings')) {

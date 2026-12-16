@@ -87,6 +87,7 @@ type Action =
   | { type: 'DELETE_TAG'; payload: string }
   | { type: 'ADD_USER'; payload: User }
   | { type: 'UPDATE_USER'; payload: User }
+  | { type: 'SYNC_CURRENT_USER'; payload: Partial<User> }
   | { type: 'MARK_NOTIFICATION_READ'; payload: string }
   | { type: 'MARK_ALL_NOTIFICATIONS_READ' }
   | { type: 'DELETE_NOTIFICATION'; payload: string }
@@ -331,6 +332,14 @@ function appReducer(state: AppState, action: Action): AppState {
       return { ...state, users: [...state.users, action.payload] };
     case 'UPDATE_USER':
       return { ...state, users: state.users.map(u => u.id === action.payload.id ? action.payload : u) };
+    // An admin changed THIS user's role / permissions / firm access while they are logged in:
+    // refresh the signed-in user in place (and in localStorage, so a reload keeps it) -- no re-login.
+    case 'SYNC_CURRENT_USER': {
+      if (!state.currentUser) return state;
+      const merged = { ...state.currentUser, ...action.payload } as User;
+      if (typeof window !== 'undefined') localStorage.setItem('user', JSON.stringify(merged));
+      return { ...state, currentUser: merged };
+    }
     case 'MARK_NOTIFICATION_READ':
       return {
         ...state,
@@ -405,6 +414,10 @@ const AppContext = createContext<{
 export function AppProvider({ children }: { children: ReactNode }) {
   const [state, dispatch] = useReducer(appReducer, initialState);
   const logoutTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // fetchData reads the user through this ref instead of depending on state.currentUser: a permission sync
+  // changes currentUser, and that must not re-run the full-screen "loading" fetch.
+  const currentUserRef = useRef(state.currentUser);
+  currentUserRef.current = state.currentUser;
 
   // Restore session from localStorage after hydration (client-side only)
   useEffect(() => {
@@ -421,7 +434,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const parsedUser = JSON.parse(savedUser);
         if (!parsedUser.roleId && parsedUser.roleCode) parsedUser.roleId = parsedUser.roleCode;
         // Read URL view on restore so the correct page renders immediately (no flicker)
-        const VALID_VIEWS = ['dashboard','firms','documents','bids','saved-bids','bid-docs','templates','sheets','direct-link','search','expiry','categories','departments','tags','statuses','firm-types','bid-categories','item-categories','clients','users','roles','approvals','audit','reports','notifications','settings','profile','google-drive','courier','courier-settings']
+        const VALID_VIEWS = ['dashboard','firms','documents','bids','saved-bids','bid-docs','templates','sheets','direct-link','search','expiry','categories','departments','tags','statuses','firm-types','bid-categories','item-categories','clients','users','roles','approvals','audit','reports','notifications','settings','profile','google-drive','courier','courier-settings','pricing-sheet','landing-sheet','bid-status','bid-discussion','reason-master','letter-settings','preferences']
         const urlView = window.location.pathname.replace(/^\//, '').split('/')[0]
         const initialView = VALID_VIEWS.includes(urlView) ? urlView as ViewMode : undefined
         dispatch({ type: 'RESTORE_SESSION', payload: { user: parsedUser, darkMode: savedDarkMode, initialView } });
@@ -587,7 +600,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             description?: string; tags?: string; keywords?: string; fileName?: string;
             fileSize?: number; fileType?: string; filePath?: string; uploadedBy?: string;
             uploadDate?: string; version?: number;
-            approvalStatus?: string; approvedBy?: string; approvedOn?: string; approvalNote?: string;
+            approvalStatus?: string; approvedBy?: string; approvedOn?: string; approvalNote?: string; onDrive?: boolean | null;
           };
         }) => ({
           id: d.id,
@@ -608,6 +621,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           fileSize: d.meta?.fileSize || 0,
           fileType: d.meta?.fileType || '',
           filePath: d.meta?.filePath || '',
+          onDrive: d.meta?.onDrive ?? null,
           uploadedBy: d.meta?.uploadedBy || '',
           uploadDate: d.meta?.uploadDate || d.createdOn,
           version: d.meta?.version || 1,
@@ -624,7 +638,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         }));
 
         // Apply firm-level access restrictions for non-global users
-        const currentUser = state.currentUser;
+        const currentUser = currentUserRef.current;
         let visibleFirms = mappedFirms;
         let visibleDocs = mappedDocs;
         if (currentUser && currentUser.globalAccess === false && currentUser.firmAccess) {
@@ -672,19 +686,47 @@ export function AppProvider({ children }: { children: ReactNode }) {
       } finally {
         if (!isPoll) dispatch({ type: 'SET_DATA_LOADING', payload: false });
       }
-  }, [state.isAuthenticated, state.currentUser]);
+  }, [state.isAuthenticated]);
 
   useEffect(() => {
     if (!state.isAuthenticated) return;
     fetchData();
   }, [state.isAuthenticated, fetchData]);
 
+  // Keep the signed-in user in step with what the admin saved for them (role, custom permissions, firm
+  // access). The 5-second refresh above already reloads the users list, so a change shows up here within
+  // seconds and AccessWatcher tells the user -- no logout/login needed.
+  useEffect(() => {
+    const me = state.currentUser;
+    if (!state.isAuthenticated || !me) return;
+    const fresh = state.users.find(u => u.id === me.id);
+    if (!fresh) return;
+    const next = {
+      roleId: fresh.roleId,
+      customPermissions: fresh.customPermissions ?? null,
+      globalAccess: fresh.globalAccess,
+      firmAccess: fresh.firmAccess ?? null,
+      fullName: fresh.fullName,
+      username: fresh.username,
+      email: fresh.email,
+    };
+    const changed = (Object.keys(next) as (keyof typeof next)[]).some(k => (me[k] ?? null) !== (next[k] ?? null));
+    if (changed) dispatch({ type: 'SYNC_CURRENT_USER', payload: next });
+  }, [state.users, state.currentUser, state.isAuthenticated]);
+
   // Background auto-refresh: so one user's upload/edit/delete shows up for everyone else
   // without a manual page reload -- see also the per-module polling in BidManagement,
   // DirectLinkManagement, and SpreadsheetDashboard for data this bootstrap doesn't cover.
   useEffect(() => {
     if (!state.isAuthenticated) return;
-    const id = setInterval(() => fetchData(true), 5000);
+    // Not while the browser tab is hidden, and never start a refresh while the previous one is still running
+    // (7 requests every 5 s piled up on a slow server).
+    let busy = false;
+    const id = setInterval(async () => {
+      if (busy || document.hidden) return;
+      busy = true;
+      try { await fetchData(true); } finally { busy = false; }
+    }, 5000);
     return () => clearInterval(id);
   }, [state.isAuthenticated, fetchData]);
 

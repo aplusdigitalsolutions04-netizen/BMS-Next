@@ -8,7 +8,9 @@ import {
 import { useApp } from '../../store/AppContext';
 import Pagination from '../UI/Pagination';
 import toast from 'react-hot-toast';
+import { previewFile } from '../../utils/download';
 import type { FirmDocument } from '../../types';
+import { hasPerm } from '../../utils/permissions';
 
 const APPROVAL_WINDOW_HOURS = 48;
 
@@ -128,7 +130,7 @@ export default function ApprovalsManagement() {
 
                 <div className="flex items-center gap-2">
                   <button
-                    onClick={() => window.open(doc.filePath || '', '_blank', 'noopener,noreferrer')}
+                    onClick={() => previewFile(doc.filePath || '', doc.fileName).catch(e => toast.error(e instanceof Error ? e.message : 'Preview failed'))}
                     disabled={!doc.filePath}
                     title={doc.filePath ? 'View document' : 'No file attached'}
                     className={`flex items-center justify-center p-2 rounded-xl border transition disabled:opacity-40 disabled:cursor-not-allowed ${
@@ -137,7 +139,7 @@ export default function ApprovalsManagement() {
                   >
                     <Eye size={15} />
                   </button>
-                  <button
+                  {hasPerm(state, 'approve') && <><button
                     onClick={() => { setActionModal({ doc, action: 'approve' }); setNote(''); }}
                     className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white transition"
                   >
@@ -148,7 +150,7 @@ export default function ApprovalsManagement() {
                     className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-red-600 hover:bg-red-700 text-white transition"
                   >
                     <ShieldX size={13} /> Reject
-                  </button>
+                  </button></>}
                 </div>
               </div>
             );

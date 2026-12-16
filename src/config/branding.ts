@@ -59,9 +59,9 @@ const branding = {
   //   '#2563eb'  →  blue
   //   '#7c3aed'  →  purple
   //   '#dc2626'  →  red
-  accentColor: '#16c96d',   // main color  (matches the green in the A+ logo)
-  accentDark:  '#0fa458',   // hover color (slightly darker)
-  accentLight: '#d6f7e6',   // light bg
+  accentColor: '#087b59',   // main color  (emerald glass theme)
+  accentDark:  '#065f46',   // hover color (slightly darker)
+  accentLight: '#d9efe5',   // light bg
 
 }
 

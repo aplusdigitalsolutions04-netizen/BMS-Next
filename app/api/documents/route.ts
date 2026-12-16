@@ -1,7 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { checkBidLock, checkDocumentBidLock } from '@/lib/uploadLock'
+import { requirePerm } from '@/lib/access'
 import { query } from '@/lib/db'
 import { dispatchNotification } from '@/lib/email'
 import { saveUploadedFile, getFirmName } from '@/lib/uploads'
+import { getUploadSettings } from '@/lib/appSettings'
 
 export async function GET() {
   try {
@@ -14,7 +17,8 @@ export async function GET() {
         dm.tags, dm.filePath, dm.uploadedBy, dm.uploadDate, dm.version,
         dm.approvalStatus, dm.approvedBy, dm.approvedOn, dm.approvalNote,
         cat.value AS cat_value, dept.value AS dept_value, stat.value AS stat_value,
-        bd.gemOrderId
+        bd.gemOrderId,
+        (SELECT COUNT(*) FROM drive_files df WHERE df.filename = SUBSTRING_INDEX(dm.filePath, '/', -1)) AS onDrive
       FROM document d
       LEFT JOIN firm f ON d.firmId = f.id
       LEFT JOIN documentmeta dm ON dm.documentId = d.id
@@ -53,6 +57,7 @@ export async function GET() {
         fileType: row.fileType,
         tags: row.tags,
         filePath: row.filePath,
+        onDrive: row.filePath ? Number(row.onDrive) > 0 : null,   // false = only on this server, not in Google Drive
         uploadedBy: row.uploadedBy,
         uploadDate: row.uploadDate,
         version: row.version,
@@ -74,6 +79,8 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
+    const denied = await requirePerm(req, 'upload')
+    if (denied) return denied
     const formData = await req.formData()
     const firmId = formData.get('firmId') as string | null
     const title = formData.get('title') as string
@@ -89,6 +96,7 @@ export async function POST(req: NextRequest) {
     const tags = formData.get('tags') as string | null
     const file = formData.get('file') as File | null
     const bidDocumentId = formData.get('bidDocumentId') as string | null
+    const locked = await checkBidLock(req, bidDocumentId); if (locked) return locked
 
     if (!title) {
       return NextResponse.json({ error: 'title is required.' }, { status: 400 })
@@ -102,13 +110,19 @@ export async function POST(req: NextRequest) {
     const safeStatusCode = statusCode && statusCode !== '' ? statusCode : null
 
     let fileName = null, fileSize = null, fileType = null, filePath = null
+    let driveWarning: string | null = null
     if (file && file.size > 0) {
+      const { maxFileMb } = await getUploadSettings()
+      if (file.size > maxFileMb * 1024 * 1024) {
+        return NextResponse.json({ error: `"${file.name}" is larger than the ${maxFileMb} MB upload limit set in Settings.` }, { status: 413 })
+      }
       const companyName = await getFirmName(firmId)
       const saved = await saveUploadedFile(file, 'file', { folder: 'document', companyName })
       fileName = saved.fileName
       fileSize = saved.fileSize
       fileType = saved.fileType
       filePath = saved.filePath
+      if (!saved.onDrive) driveWarning = saved.driveError || 'Not saved to Google Drive.'
     }
 
     const docId = crypto.randomUUID()
@@ -195,9 +209,12 @@ export async function POST(req: NextRequest) {
       } : null,
     }
 
-    return NextResponse.json(document, { status: 201 })
+    return NextResponse.json({ ...document, driveWarning }, { status: 201 })
   } catch (error) {
     console.error('Document creation error:', error)
-    return NextResponse.json({ error: 'Failed to create document' }, { status: 500 })
+    return NextResponse.json(
+      { error: 'Failed to create document', detail: (error as Error).message },
+      { status: 500 }
+    )
   }
 }

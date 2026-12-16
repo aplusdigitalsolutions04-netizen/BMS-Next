@@ -4,6 +4,7 @@
 // booked under our own customer id, and production requires this server's static IP to be whitelisted by India Post.
 import { getCourierValues, type CourierValues } from '@/lib/courierSettings'
 import { DEFAULT_INDIAPOST_BASE_URL } from '@/lib/courierFields'
+import { logApiCall } from '@/lib/indiaPostLog'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 let S: CourierValues = {}
@@ -39,6 +40,28 @@ export async function indiaPostReady(): Promise<boolean> {
 export const rootUrl = () => BASE_URL().replace(/\/v1$/i, '')
 export const v1Url = () => BASE_URL()
 
+// India Post sometimes answers with { message: { ... } } or a list of errors instead of plain text.
+// Turn any of that into readable text (otherwise it shows up as "[object Object]").
+export function plainText(v: any): string {
+  if (v === null || v === undefined || v === '') return ''
+  if (typeof v === 'string') return v
+  if (Array.isArray(v)) return v.map(plainText).filter(Boolean).join('; ')
+  if (typeof v === 'object') {
+    const inner = v.msg ?? v.message ?? v.error ?? v.detail
+    if (inner !== undefined && inner !== null && inner !== v) { const t = plainText(inner); if (t) return t }
+    try { return JSON.stringify(v) } catch { return String(v) }
+  }
+  return String(v)
+}
+
+/** India Post's error answer as one line: its message plus the field-level details (errors / detail / data), if any. */
+export function explainBody(j: any): string {
+  if (!j) return ''
+  const main = plainText(j.message)
+  const extra = plainText(j.errors ?? j.detail ?? j.details ?? j.error ?? j.data)
+  return [main, extra && extra !== main ? extra : ''].filter(Boolean).join(' - ')
+}
+
 // Node's fetch reports network problems only as "fetch failed"; the real reason (ECONNRESET, ENOTFOUND, timeout...) is in err.cause.
 export function explainError(err: any): string {
   const cause = err?.cause
@@ -56,15 +79,22 @@ async function getToken(force = false): Promise<string> {
   if (!force && cached && cached.expiresAt > Date.now() + 30 * 1000) return cached.token
   if (!isIndiaPostConfigured()) throw new Error('India Post is not configured (fill in the username and password in Courier Settings).')
 
-  const res = await fetch(`${BASE_URL()}/access/login`, {
+  const loginUrl = `${BASE_URL()}/access/login`
+  const t0 = Date.now()
+  const res = await fetch(loginUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ username: S.username, password: S.password }),
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   })
-  const json: any = await res.json().catch(() => null)
+  const rawText = await res.text().catch(() => '')
+  await logApiCall({ url: loginUrl, method: 'POST', request: { username: S.username, password: '********' }, status: res.status, response: rawText, ms: Date.now() - t0 })
+  let json: any = null
+  try { json = JSON.parse(rawText) } catch { /* not JSON */ }
   if (!res.ok || !json?.success || !json?.data?.access_token) {
-    throw new Error(`India Post login failed (${res.status})${json?.message ? `: ${json.message}` : ''}`)
+    // Say WHERE we logged in and WHAT came back, so a wrong URL / wrong account shows up straight away.
+    const said = explainBody(json) || rawText.replace(/\s+/g, ' ').slice(0, 300)
+    throw new Error(`India Post login failed (${res.status}) at ${loginUrl}${said ? `: ${said}` : ' (the server sent no message)'}`)
   }
   tokens.set(who, { token: json.data.access_token, expiresAt: Date.now() + (Number(json.data.expires_in) || 900) * 1000 })
   return json.data.access_token
@@ -88,28 +118,38 @@ async function authedFetch(url: string, init: RequestInit): Promise<Response> {
 }
 
 function failure(res: Response, json: any, what: string): Error {
-  const detail = json?.message || (Array.isArray(json?.errors) ? json.errors.map((e: any) => e.msg || e).join('; ') : '') || ''
+  const detail = explainBody(json)
   return new Error(`India Post ${what} failed (${res.status})${detail ? `: ${detail}` : ''}`)
 }
 
 async function indiaPostGet(url: string, query: Record<string, unknown> = {}): Promise<any> {
   const qs = new URLSearchParams(Object.entries(query).filter(([, v]) => v !== undefined && v !== null && v !== '').map(([k, v]) => [k, String(v)]))
-  const res = await authedFetch(`${url}${qs.toString() ? `?${qs}` : ''}`, { method: 'GET' })
+  const fullUrl = `${url}${qs.toString() ? `?${qs}` : ''}`
+  const t0 = Date.now()
+  const res = await authedFetch(fullUrl, { method: 'GET' })
   const json: any = await res.json().catch(() => null)
+  await logApiCall({ url: fullUrl, method: 'GET', status: res.status, response: json, ms: Date.now() - t0 })
   if (!res.ok || json?.success === false) throw failure(res, json, 'request')
   return json
 }
 
 export async function indiaPostPostJson(url: string, body: unknown): Promise<{ res: Response; json: any }> {
+  const t0 = Date.now()
   const res = await authedFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
   const json: any = await res.json().catch(() => null)
+  await logApiCall({ url, method: 'POST', request: body, status: res.status, response: json, ms: Date.now() - t0 })
   return { res, json }
 }
 
 /** POST JSON, return the raw response bytes (for the label PDF). */
 export async function indiaPostPostRaw(url: string, body: unknown) {
+  const t0 = Date.now()
   const res = await authedFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-  return { res, buffer: Buffer.from(await res.arrayBuffer()), contentType: res.headers.get('content-type') || '' }
+  const buffer = Buffer.from(await res.arrayBuffer())
+  const contentType = res.headers.get('content-type') || ''
+  const isPdf = /pdf/i.test(contentType) || buffer.subarray(0, 4).toString() === '%PDF'
+  await logApiCall({ url, method: 'POST', request: body, status: res.status, response: isPdf ? `[PDF file received, ${buffer.length} bytes]` : buffer.toString('utf8'), ms: Date.now() - t0 })
+  return { res, buffer, contentType }
 }
 
 /** Pincode -> delivery post offices usable as pickup / drop-off office (delivery_office_flag true, not BPO). */
@@ -185,8 +225,9 @@ export async function trackArticles(trackingIds: string[]): Promise<Map<string, 
     let res = await postBulk(batch, token)
     if (res.status === 401) { token = await getToken(true); res = await postBulk(batch, token) }
     const json: any = await res.json().catch(() => null)
+    await logApiCall({ url: `${BASE_URL()}/tracking/bulk`, method: 'POST', request: { bulk: batch }, status: res.status, response: json })
     if (!res.ok || json?.success === false) {
-      throw new Error(`India Post tracking failed (${res.status})${json?.message ? `: ${json.message}` : ''}`)
+      throw new Error(`India Post tracking failed (${res.status})${explainBody(json) ? `: ${explainBody(json)}` : ''}`)
     }
     for (const entry of Array.isArray(json?.data) ? json.data : []) {
       const summary = summariseArticle(entry)

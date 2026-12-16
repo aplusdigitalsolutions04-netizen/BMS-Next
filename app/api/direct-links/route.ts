@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { requirePerm } from '@/lib/access'
 import { query } from '@/lib/db'
 
 export async function GET() {
@@ -15,6 +16,8 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
+    const denied = await requirePerm(req, 'create')
+    if (denied) return denied
     const body = await req.json()
     const {
       entryDate, productName, link, catalogId, itemCategoryCode,

@@ -15,6 +15,7 @@ import toast from 'react-hot-toast';
 import ConfirmModal from '../UI/ConfirmModal';
 import SearchableSelect from '../UI/SearchableSelect';
 import { State, City } from 'country-state-city';
+import { hasPerm } from '../../utils/permissions';
 
 const indianStates = State.getStatesOfCountry('IN');
 
@@ -260,9 +261,9 @@ export default function FirmManagement() {
     { key: 'actions', label: 'Actions', sortable: false, render: (f: Firm) => (
       <div className="flex items-center gap-1">
         <button onClick={e => { e.stopPropagation(); setViewingFirm(f); }} className={`p-2 rounded-lg transition ${darkMode ? 'hover:bg-gray-700 text-gray-400' : 'hover:bg-gray-100 text-gray-500'}`} title="View"><Eye size={16} /></button>
-        <button onClick={e => { e.stopPropagation(); openEdit(f); }} className={`p-2 rounded-lg transition ${darkMode ? 'hover:bg-gray-700 text-blue-400' : 'hover:bg-blue-50 text-blue-500'}`} title="Edit"><Edit3 size={16} /></button>
+        {hasPerm(state, 'edit') && <button onClick={e => { e.stopPropagation(); openEdit(f); }} className={`p-2 rounded-lg transition ${darkMode ? 'hover:bg-gray-700 text-blue-400' : 'hover:bg-blue-50 text-blue-500'}`} title="Edit"><Edit3 size={16} /></button>}
         <button onClick={e => { e.stopPropagation(); handleToggleStatus(f.id); }} className={`p-2 rounded-lg transition ${darkMode ? 'hover:bg-gray-700' : 'hover:bg-gray-100'} ${f.isActive ? 'text-amber-500' : 'text-green-500'}`} title={f.isActive ? 'Deactivate' : 'Activate'}><Power size={16} /></button>
-        <button onClick={e => { e.stopPropagation(); setFirmToDelete(f.id); }} className={`p-2 rounded-lg transition ${darkMode ? 'hover:bg-gray-700 text-red-400' : 'hover:bg-red-50 text-red-500'}`} title="Delete"><Trash2 size={16} /></button>
+        {hasPerm(state, 'delete') && <button onClick={e => { e.stopPropagation(); setFirmToDelete(f.id); }} className={`p-2 rounded-lg transition ${darkMode ? 'hover:bg-gray-700 text-red-400' : 'hover:bg-red-50 text-red-500'}`} title="Delete"><Trash2 size={16} /></button>}
       </div>
     )},
   ];
@@ -277,9 +278,9 @@ export default function FirmManagement() {
           <h2 className={`text-2xl font-bold ${darkMode ? 'text-white' : 'text-gray-900'}`}>Firm Management</h2>
           <p className={`text-sm ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>Manage all registered firms - {activeFirms.length} firms total</p>
         </div>
-        <button onClick={openAdd} className="flex items-center gap-2 px-5 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-xl text-sm font-medium hover:shadow-lg hover:shadow-blue-500/25 transition">
+        {hasPerm(state, 'create') && <button onClick={openAdd} className="flex items-center gap-2 px-5 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-xl text-sm font-medium hover:shadow-lg hover:shadow-blue-500/25 transition">
           <Plus size={18} /> Add New Firm
-        </button>
+        </button>}
       </div>
 
       {/* Search & Filters */}

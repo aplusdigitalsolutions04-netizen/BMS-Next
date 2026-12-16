@@ -2,15 +2,18 @@ import { NextRequest, NextResponse } from 'next/server'
 import pdfParse from 'pdf-parse'
 import openai from '@/lib/openai'
 import { saveUploadedFile } from '@/lib/uploads'
+import { parseGemHeader, applyGemHeader } from '@/lib/gemHeader'
 
 // Lines that are PDF page-footer junk (per-page disclaimer, page numbers, generation timestamps)
 // rather than actual buyer T&C content. GeM PDFs repeat these on EVERY page, so they must be
 // stripped line-by-line as noise -- they can't be used as a single "end of section" cutoff
 // (a fixed cutoff on the first occurrence truncated multi-page T&C after page 1).
-function isFooterNoiseLine(line: string): boolean {
+// `keepBidNumber`: the page footer is just the bare bid number ("GEM/2026/B/1234567"), which is junk for the
+// T&C block but is ALSO how the PDF text gives the Bid Number itself -- so the text sent to the AI keeps it.
+function isFooterNoiseLine(line: string, keepBidNumber = false): boolean {
   if (!line) return true
   if (/^all the buyer-added bid-specific terms/i.test(line)) return true
-  if (/^GEM\/\d{4}\/[A-Z]\/\d+$/i.test(line)) return true
+  if (!keepBidNumber && /^GEM\/\d{4}\/[A-Z]\/\d+$/i.test(line)) return true
   if (/disclaimer/i.test(line)) return true
   if (/(system|computer)[\s-]*generated/i.test(line)) return true
   if (/no\s+signature/i.test(line)) return true
@@ -43,6 +46,10 @@ function extractBuyerAddedTerms(rawText: string): string {
   // that follows the buyer-specific terms in GeM PDFs -- it must stop extraction too,
   // otherwise that generic section gets appended onto the real buyer terms.
   const endMarkers = [
+    // The bilingual "Disclaimer" heading that GeM prints once right after the buyer-added clauses ends the section.
+    // (A per-page footer disclaimer reads "Disclaimer: ...", so it does not match these.)
+    /(?:^|\n)[^\n]*\/\s*Disclaimer\s*(?=\n|$)/i,
+    /(?:^|\n)[^\n]*Disclaimer\s*\n\s*The\s+Additional\s+Terms/i,
     /This Bid is governed by the General Terms and Conditions/i,
     /In terms of GeM GTC/i,
     /Additional\s+Terms\s+(?:and|&)\s+Conditions/i,
@@ -142,6 +149,8 @@ The JSON MUST have EXACTLY two keys:
 - "EMD Amount" (Extract amount)
 - "EPBG Required" (Strictly "Yes" or "No")
 - "EPBG Amount"
+- "Warranty Required" (the warranty / guarantee period the buyer asks for the product, e.g. "3 years"; null if not stated)
+- "Estimated Bid Value" (the estimated/total contract value of the bid if stated anywhere in the document, with currency; otherwise null)
 - "RA Required" (Strictly "Yes" or "No")
 - "RA Type"
 - "Bid Address"
@@ -174,7 +183,7 @@ the tender's actual terms and conditions -- do not mention them, quote them, or 
 anywhere in "summaryMarkdown" or the "Terms & Conditions" parameter value.
 
 DOCUMENT TEXT:
-${rawText.split('\n').filter((line) => !isFooterNoiseLine(line.trim())).join('\n').substring(0, 60000)}`
+${rawText.split('\n').filter((line) => !isFooterNoiseLine(line.trim(), true)).join('\n').substring(0, 60000)}`
 
     let completion
     try {
@@ -210,13 +219,18 @@ ${rawText.split('\n').filter((line) => !isFooterNoiseLine(line.trim())).join('\n
 
     const buyerTerms = extractBuyerAddedTerms(rawText)
 
+    // The GeM "Bid Details" header has a fixed layout, so its fields are read straight from the PDF text and
+    // win over the AI's answer (the AI sometimes picks a neighbouring date or Hindi label for them).
+    const parameters = applyGemHeader(Array.isArray(result.parameters) ? result.parameters : [], parseGemHeader(rawText))
+
     return NextResponse.json({
       summary: result.summaryMarkdown ?? '',
-      parameters: Array.isArray(result.parameters) ? result.parameters : [],
+      parameters,
       buyerTerms,
       truncated: completion.choices[0]?.finish_reason === 'length',
       fileName: file.name,
       filePath: saved.filePath,
+      driveWarning: saved.onDrive ? null : (saved.driveError || 'Not saved to Google Drive.'),
     })
   } catch (error) {
     console.error('Bid AI extraction failed:', error)

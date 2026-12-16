@@ -405,130 +405,343 @@ main tbody tr:nth-child(12) { animation-delay: 336ms; }
 }
 
 /* ─────────────────────────────────────────────────────────
-   LIGHT GLASS THEME  (warm cream, brown and amber; html.theme-glass)
-   Modelled on the "Glassy Dashboard" reel: frosted translucent cards over a warm backdrop,
-   amber highlights, blur-in page changes, bars/rings that draw in, glowing active icon.
-   Pure styling: it only restyles existing markup and is switched from the header button.
+   EMERALD GLASS THEME  (html.theme-glass = light, html.theme-glass-dark = dark)
+   Ported from "aplus-emerald-glass-v4.1": mint aurora backdrop with a faint grid, a floating dark-emerald
+   sidebar, a floating frosted header, glass cards, emerald buttons and a dashboard hero banner.
+   Pure styling: it only restyles existing markup and is switched from the header sparkle button.
    ───────────────────────────────────────────────────────── */
 html.theme-glass .app-canvas {
-  background:
-    radial-gradient(56rem 36rem at 6% -6%, rgba(251, 191, 120, 0.42), transparent 62%),
-    radial-gradient(50rem 36rem at 100% 8%, rgba(214, 185, 154, 0.40), transparent 62%),
-    radial-gradient(54rem 40rem at 52% 112%, rgba(180, 120, 80, 0.26), transparent 62%),
-    #f7f1ea;
-  background-attachment: fixed;
+  background: #e8f1ed;
 }
-
+html.theme-glass-dark .app-canvas {
+  background: #0b251e;
+}
+/* aurora + grid sit on fixed layers behind everything */
+html.theme-glass .app-canvas::before, html.theme-glass-dark .app-canvas::before {
+  content: ''; position: fixed; inset: 0; z-index: -2; pointer-events: none;
+  background-size: 150% 150%; animation: aurora 13s ease-in-out infinite alternate;
+}
+html.theme-glass .app-canvas::before {
+  background-image:
+    radial-gradient(ellipse at 15% 25%, #a6dfc8 0, transparent 45%),
+    radial-gradient(ellipse at 85% 15%, #d3efc1 0, transparent 48%),
+    radial-gradient(ellipse at 80% 90%, #8bcdbd 0, transparent 47%);
+}
+html.theme-glass-dark .app-canvas::before {
+  background-image:
+    radial-gradient(ellipse at 15% 25%, #14513f 0, transparent 45%),
+    radial-gradient(ellipse at 85% 15%, #1d4a30 0, transparent 48%),
+    radial-gradient(ellipse at 80% 90%, #0f4a43 0, transparent 47%);
+  opacity: .8;
+}
+html.theme-glass .app-canvas::after, html.theme-glass-dark .app-canvas::after {
+  content: ''; position: fixed; inset: 0; z-index: -2; pointer-events: none;
+  background-image: linear-gradient(#27674b0d 1px, transparent 1px), linear-gradient(90deg, #27674b0d 1px, transparent 1px);
+  background-size: 32px 32px; animation: gridDrift 24s linear infinite;
+}
+html.theme-glass-dark .app-canvas::after { opacity: .5; }
+@keyframes aurora {
+  0%   { background-position: 0% 20%, 100% 0%, 80% 100%; }
+  50%  { background-position: 80% 90%, 10% 75%, 0% 20%; }
+  100% { background-position: 100% 10%, 70% 100%, 100% 0%; }
+}
+@keyframes gridDrift { to { background-position: 32px 32px; } }
+@keyframes glassSweep { 0%, 12% { background-position: 130% 0; } 58%, 100% { background-position: -130% 0; } }
+@keyframes buttonFlow { 50% { background-position: 100% 0; } }
 @keyframes orbDrift {
   0%   { transform: translate(0, 0) scale(1); }
   50%  { transform: translate(46px, -34px) scale(1.12); }
   100% { transform: translate(0, 0) scale(1); }
 }
-.glass-orb { position: fixed; z-index: -1; border-radius: 9999px; filter: blur(72px); pointer-events: none; opacity: 0.55; }
-.glass-orb-1 { top: -8%; left: 22%; width: 24rem; height: 24rem; background: #fdba74; animation: orbDrift 18s ease-in-out infinite; }
-.glass-orb-2 { bottom: -12%; right: 4%; width: 26rem; height: 26rem; background: #c9a27e; animation: orbDrift 23s ease-in-out infinite reverse; }
-.glass-orb-3 { top: 42%; right: 32%; width: 18rem; height: 18rem; background: #e8b98a; animation: orbDrift 27s ease-in-out infinite; }
+.glass-orb { position: fixed; z-index: -1; border-radius: 9999px; filter: blur(72px); pointer-events: none; opacity: 0.4; }
+.glass-orb-1 { top: -8%; left: 22%; width: 24rem; height: 24rem; background: #86e0bd; animation: orbDrift 18s ease-in-out infinite; }
+.glass-orb-2 { bottom: -12%; right: 4%; width: 26rem; height: 26rem; background: #6fc5b1; animation: orbDrift 23s ease-in-out infinite reverse; }
+.glass-orb-3 { top: 42%; right: 32%; width: 18rem; height: 18rem; background: #b7e4a3; animation: orbDrift 27s ease-in-out infinite; }
+html.theme-glass-dark .glass-orb { opacity: 0.16; }
 
-/* sidebar + header: frosted warm glass */
-html.theme-glass aside, html.theme-glass header.sticky {
-  background-color: rgba(255, 250, 244, 0.58);
-  border-color: rgba(255, 255, 255, 0.8);
-  -webkit-backdrop-filter: blur(20px) saturate(160%);
-  backdrop-filter: blur(20px) saturate(160%);
+/* sidebar: floating dark-emerald panel (both light and dark mode) */
+html.theme-glass aside, html.theme-glass-dark aside {
+  background: linear-gradient(155deg, rgba(30, 81, 70, 0.96), rgba(11, 48, 42, 0.97) 70%);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px);
+  box-shadow: 0 8px 24px rgba(19, 61, 56, 0.25);
 }
-html.theme-glass aside { box-shadow: 8px 0 30px rgba(120, 72, 40, 0.07); }
-html.theme-glass .nav-item.nav-active {
-  background: linear-gradient(90deg, rgba(234, 122, 26, 0.20), rgba(120, 72, 40, 0.06));
-  color: #7a3e12;
-  animation: glassPill 3.2s ease-in-out infinite;
+@media (min-width: 1024px) {
+  html.theme-glass aside, html.theme-glass-dark aside { top: 8px; bottom: 8px; left: 8px; width: calc(100% - 8px); border-radius: 14px; }
 }
-html.theme-glass .nav-item.nav-active::before { background: linear-gradient(180deg, #f59e0b, #b45309); }
-html.theme-glass .nav-item:not(.nav-active):hover { background: rgba(234, 122, 26, 0.09); }
-@keyframes glassPill { 0%, 100% { box-shadow: 0 2px 10px rgba(234, 122, 26, 0.14); } 50% { box-shadow: 0 4px 18px rgba(234, 122, 26, 0.32); } }
-html.theme-glass .nav-item.nav-active svg { color: #c2570c; animation: iconBob 2.6s ease-in-out infinite; }
+html.theme-glass aside .nav-item, html.theme-glass-dark aside .nav-item { color: #d0e4dc; }
+html.theme-glass aside .nav-item > span:first-child, html.theme-glass-dark aside .nav-item > span:first-child { color: #9fc3b5; }
+html.theme-glass aside .nav-item:not(.nav-active):hover, html.theme-glass-dark aside .nav-item:not(.nav-active):hover { background: rgba(255, 255, 255, 0.08); color: #fff; }
+html.theme-glass aside .nav-item:not(.nav-active):hover > span:first-child, html.theme-glass-dark aside .nav-item:not(.nav-active):hover > span:first-child { color: #fff; }
+html.theme-glass aside .nav-item.nav-active, html.theme-glass-dark aside .nav-item.nav-active {
+  background: linear-gradient(100deg, rgba(177, 245, 217, 0.17), rgba(170, 244, 215, 0.04));
+  color: #fff; animation: glassPill 3.2s ease-in-out infinite;
+}
+html.theme-glass aside .nav-item.nav-active > span:first-child, html.theme-glass-dark aside .nav-item.nav-active > span:first-child { color: #91f3c8; animation: iconBob 2.6s ease-in-out infinite; }
+html.theme-glass aside .nav-item.nav-active::before, html.theme-glass-dark aside .nav-item.nav-active::before { background: linear-gradient(180deg, #6ee7b7, #14976d); left: -12px; }
+@keyframes glassPill { 0%, 100% { box-shadow: 0 2px 10px rgba(110, 231, 183, 0.10); } 50% { box-shadow: 0 4px 18px rgba(110, 231, 183, 0.24); } }
 @keyframes iconBob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-2px); } }
+html.theme-glass aside [class*="tracking-wider"], html.theme-glass-dark aside [class*="tracking-wider"],
+html.theme-glass aside [class*="tracking-[0.14em]"], html.theme-glass-dark aside [class*="tracking-[0.14em]"] { color: #a4c2b7; }
+html.theme-glass aside button:not(.nav-item), html.theme-glass-dark aside button:not(.nav-item) { color: #c7ded4; }
+html.theme-glass aside button:not(.nav-item):hover, html.theme-glass-dark aside button:not(.nav-item):hover { background: rgba(255, 255, 255, 0.08); color: #fff; }
+html.theme-glass aside .border-b, html.theme-glass aside .border-t, html.theme-glass-dark aside .border-b, html.theme-glass-dark aside .border-t { border-color: rgba(255, 255, 255, 0.14); }
+/* the company logo has dark lettering: give it a light pill so it stays readable on the dark panel */
+html.theme-glass aside img[alt="Company Logo"], html.theme-glass-dark aside img[alt="Company Logo"] {
+  background: rgba(255, 255, 255, 0.94); border-radius: 10px; padding: 3px 8px; box-sizing: border-box; filter: none !important;
+}
+
+/* header: floating frosted bar */
+html.theme-glass header.sticky, html.theme-glass-dark header.sticky {
+  top: 8px; margin: 8px 8px 0 8px; border-radius: 12px; border-width: 1px;
+  -webkit-backdrop-filter: blur(20px) saturate(150%); backdrop-filter: blur(20px) saturate(150%);
+}
+html.theme-glass header.sticky { background-color: rgba(255, 255, 255, 0.55); border-color: rgba(255, 255, 255, 0.75); box-shadow: 0 5px 20px rgba(23, 75, 53, 0.08); }
+html.theme-glass-dark header.sticky { background-color: rgba(20, 56, 46, 0.7); border-color: rgba(255, 255, 255, 0.14); box-shadow: 0 5px 20px rgba(0, 0, 0, 0.25); }
+html.theme-glass header.sticky input, html.theme-glass header.sticky .rounded-full { background-color: rgba(255, 255, 255, 0.55); }
+html.theme-glass-dark header.sticky .rounded-full { background-color: rgba(16, 46, 39, 0.8); border-color: rgba(255, 255, 255, 0.12); }
 
 /* cards */
-html.theme-glass main .bg-white.rounded-2xl,
-html.theme-glass main .bg-white.rounded-xl,
-html.theme-glass main .bg-white.rounded-lg {
-  background-color: rgba(255, 252, 248, 0.60);
-  border-color: rgba(255, 255, 255, 0.85);
-  -webkit-backdrop-filter: blur(18px) saturate(165%);
-  backdrop-filter: blur(18px) saturate(165%);
-  box-shadow: 0 8px 30px rgba(120, 72, 40, 0.09);
+html.theme-glass main .bg-white.rounded-2xl, html.theme-glass main .bg-white.rounded-xl, html.theme-glass main .bg-white.rounded-lg {
+  background-image: linear-gradient(125deg, rgba(255, 255, 255, 0.78), rgba(255, 255, 255, 0.4));
+  background-color: transparent; border-color: rgba(255, 255, 255, 0.85);
+  -webkit-backdrop-filter: blur(16px) saturate(130%); backdrop-filter: blur(16px) saturate(130%);
+  box-shadow: 0 4px 16px rgba(18, 77, 56, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.6);
 }
-html.theme-glass main .bg-white.rounded-2xl:hover { box-shadow: 0 16px 40px rgba(120, 72, 40, 0.18); }
-html.theme-glass main .fixed .bg-white { background-color: rgba(255, 252, 248, 0.96); }
-html.theme-glass main .bg-gray-50 { background-color: rgba(255, 250, 244, 0.45); }
-html.theme-glass main .bg-gray-100 { background-color: rgba(245, 232, 218, 0.6); }
-html.theme-glass main thead tr { background-color: rgba(250, 240, 230, 0.7); }
-html.theme-glass main tbody tr:hover { background-color: rgba(234, 122, 26, 0.07); }
+html.theme-glass main .bg-white.rounded-2xl:hover { border-color: #8acbb2; box-shadow: 0 9px 24px rgba(20, 91, 57, 0.15); }
+html.theme-glass main .fixed .bg-white, html.theme-glass main .fixed .bg-white.rounded-2xl { background-image: none; background-color: rgba(243, 255, 247, 0.97); }
+html.theme-glass main .bg-gray-50 { background-color: rgba(255, 255, 255, 0.4); }
+html.theme-glass main .bg-gray-100 { background-color: rgba(217, 239, 229, 0.6); }
+html.theme-glass main .border-gray-200, html.theme-glass main .border-stone-200 { border-color: rgba(69, 119, 100, 0.19); }
+html.theme-glass main thead tr { background-color: rgba(217, 239, 229, 0.55); }
+html.theme-glass main tbody tr:hover { background-color: rgba(8, 123, 89, 0.07); }
+/* dark cards */
+html.theme-glass-dark main .bg-gray-900, html.theme-glass-dark main .bg-gray-800 {
+  background-image: linear-gradient(125deg, rgba(33, 75, 64, 0.9), rgba(16, 47, 40, 0.72));
+  background-color: transparent; border-color: rgba(255, 255, 255, 0.14);
+  -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
+}
+html.theme-glass-dark main .border-gray-800, html.theme-glass-dark main .border-gray-700 { border-color: rgba(255, 255, 255, 0.14); }
+html.theme-glass-dark main .bg-gray-700 { background-color: rgba(255, 255, 255, 0.1); }
 
-/* motion, as in the reel ------------------------------------------------ */
-/* every page change: the whole page blurs in, like the frosted cross-fade between screens */
+/* motion */
 @keyframes pageBlurIn {
   from { opacity: 0; filter: blur(14px); transform: translateY(16px) scale(0.985); }
   to   { opacity: 1; filter: blur(0); transform: none; }
 }
-html.theme-glass .animate-page-in { animation: pageBlurIn 0.7s cubic-bezier(.22,.9,.3,1) both; }
-/* cards rise out of a blur one after another */
+html.theme-glass .animate-page-in, html.theme-glass-dark .animate-page-in { animation: pageBlurIn 0.7s cubic-bezier(.22,.9,.3,1) both; }
 @keyframes glassIn {
   from { opacity: 0; transform: translateY(18px) scale(0.96); filter: blur(9px); }
   to   { opacity: 1; transform: none; filter: blur(0); }
 }
-html.theme-glass .animate-card-in { animation: glassIn 0.7s cubic-bezier(.22,.9,.3,1) both; }
+html.theme-glass .animate-card-in, html.theme-glass-dark .animate-card-in { animation: glassIn 0.7s cubic-bezier(.22,.9,.3,1) both; }
 @supports (animation-timeline: view()) {
-  html.theme-glass .scroll-reveal { animation: glassIn linear both; animation-timeline: view(); animation-range: entry 0% entry 45%; }
+  html.theme-glass .scroll-reveal, html.theme-glass-dark .scroll-reveal { animation: glassIn linear both; animation-timeline: view(); animation-range: entry 0% entry 45%; }
 }
-/* table rows fade up in sequence */
-html.theme-glass main tbody tr { animation: rowIn 0.5s cubic-bezier(.22,.9,.3,1) both; }
-/* waving hand beside the greeting */
+html.theme-glass main tbody tr, html.theme-glass-dark main tbody tr { animation: rowIn 0.5s cubic-bezier(.22,.9,.3,1) both; }
 @keyframes waveHand {
   0%, 60%, 100% { transform: rotate(0); }
   10% { transform: rotate(16deg); } 20% { transform: rotate(-8deg); } 30% { transform: rotate(16deg); }
   40% { transform: rotate(-4deg); } 50% { transform: rotate(10deg); }
 }
 .animate-wave { display: inline-block; transform-origin: 70% 75%; animation: waveHand 2.4s ease-in-out 0.9s 2; }
-/* stat cards: light sweep across on hover */
-html.theme-glass .stat-card::after {
+/* stat cards: light sweep on hover; icon pops */
+html.theme-glass .stat-card::after, html.theme-glass-dark .stat-card::after {
   content: ''; position: absolute; top: 0; left: -70%; width: 45%; height: 100%; pointer-events: none;
-  background: linear-gradient(100deg, transparent, rgba(255, 255, 255, 0.8), transparent);
+  background: linear-gradient(100deg, transparent, rgba(255, 255, 255, 0.55), transparent);
   transform: skewX(-18deg); transition: left 0.7s ease;
 }
-html.theme-glass .stat-card:hover::after { left: 130%; }
-/* icon circle pops on hover */
-html.theme-glass .stat-card > div:first-child { transition: transform .3s cubic-bezier(.34,1.56,.64,1); }
-html.theme-glass .stat-card:hover > div:first-child { transform: scale(1.12) rotate(-4deg); }
+html.theme-glass .stat-card:hover::after, html.theme-glass-dark .stat-card:hover::after { left: 130%; }
+html.theme-glass .stat-card > div:first-child, html.theme-glass-dark .stat-card > div:first-child { transition: transform .3s cubic-bezier(.34,1.56,.64,1); }
+html.theme-glass .stat-card:hover > div:first-child, html.theme-glass-dark .stat-card:hover > div:first-child { transform: scale(1.12) rotate(-4deg); }
+/* the coloured icon wells become one emerald family */
+html.theme-glass .stat-card > div:first-child, html.theme-glass-dark .stat-card > div:first-child {
+  background-image: linear-gradient(145deg, #e9fff5, #c0e8d6); background-color: transparent; color: #087b59;
+  --tw-gradient-from: #e9fff5; --tw-gradient-to: #c0e8d6; --tw-gradient-stops: #e9fff5, #c0e8d6;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6);
+}
 
-/* accents: blue/stone -> warm brown with amber highlights */
-html.theme-glass main .bg-blue-600, html.theme-glass main .bg-blue-500 {
-  background-color: #5b3a29; background-image: linear-gradient(135deg, #7a5039, #3d2a1f);
+/* accents: blue/stone -> emerald */
+html.theme-glass main .bg-blue-600, html.theme-glass main .bg-blue-500, html.theme-glass-dark main .bg-blue-600, html.theme-glass-dark main .bg-blue-500 {
+  background-color: #087b59; background-image: linear-gradient(110deg, #086348, #14976d, #086348); background-size: 220% 100%;
+  animation: buttonFlow 4s ease infinite;
 }
-html.theme-glass main .hover\:bg-blue-700:hover, html.theme-glass main .hover\:bg-blue-600:hover { background-color: #3d2a1f; }
-html.theme-glass main .bg-blue-600:hover:not(:disabled), html.theme-glass main .bg-blue-500:hover:not(:disabled) {
-  box-shadow: 0 8px 22px rgba(91, 58, 41, 0.35);
+html.theme-glass main .hover\:bg-blue-700:hover, html.theme-glass main .hover\:bg-blue-600:hover,
+html.theme-glass-dark main .hover\:bg-blue-700:hover, html.theme-glass-dark main .hover\:bg-blue-600:hover { background-color: #086348; }
+html.theme-glass main .bg-blue-600:hover:not(:disabled), html.theme-glass main .bg-blue-500:hover:not(:disabled),
+html.theme-glass-dark main .bg-blue-600:hover:not(:disabled), html.theme-glass-dark main .bg-blue-500:hover:not(:disabled) { box-shadow: 0 8px 20px rgba(8, 123, 89, 0.35); }
+html.theme-glass main .from-blue-600, html.theme-glass main .from-blue-500, html.theme-glass main .from-indigo-600 { --tw-gradient-from: #14976d; }
+html.theme-glass main .to-indigo-600, html.theme-glass main .to-blue-600, html.theme-glass main .to-indigo-700, html.theme-glass main .to-purple-600 { --tw-gradient-to: #086348; }
+html.theme-glass main .text-blue-600, html.theme-glass main .text-blue-500, html.theme-glass main .text-amber-700 { color: #087b59; }
+html.theme-glass-dark main .text-blue-600, html.theme-glass-dark main .text-blue-500, html.theme-glass-dark main .text-blue-400 { color: #86efac; }
+html.theme-glass main input:focus, html.theme-glass main select:focus, html.theme-glass main textarea:focus,
+html.theme-glass-dark main input:focus, html.theme-glass-dark main select:focus, html.theme-glass-dark main textarea:focus {
+  border-color: #3fae8b; box-shadow: 0 0 0 4px rgba(8, 123, 89, 0.15); outline: none;
 }
-html.theme-glass main .from-blue-600, html.theme-glass main .from-blue-500, html.theme-glass main .from-indigo-600 { --tw-gradient-from: #7a5039; }
-html.theme-glass main .to-indigo-600, html.theme-glass main .to-blue-600, html.theme-glass main .to-indigo-700, html.theme-glass main .to-purple-600 { --tw-gradient-to: #3d2a1f; }
-html.theme-glass main .text-blue-600, html.theme-glass main .text-blue-500, html.theme-glass main .text-amber-700 { color: #b45309; }
-html.theme-glass main input:focus, html.theme-glass main select:focus, html.theme-glass main textarea:focus {
-  border-color: #e0a36b; box-shadow: 0 0 0 3px rgba(234, 122, 26, 0.20);
+html.theme-glass ::selection, html.theme-glass-dark ::selection { background: #b3f5d4; color: #052e22; }
+html.theme-glass :focus-visible, html.theme-glass-dark :focus-visible { outline-color: #087b59; }
+
+/* dashboard hero banner (welcome row) */
+.emerald-hero {
+  position: relative; isolation: isolate; border-radius: 18px; padding: 22px 26px; color: #fff;
+  background: linear-gradient(110deg, #103d32, #176a52 60%, #379477); box-shadow: 0 7px 24px rgba(21, 93, 61, 0.24);
 }
-html.theme-glass ::selection { background: #fed7aa; color: #431407; }
-html.theme-glass :focus-visible { outline-color: #ea7a1a; }
+.emerald-hero::before, .emerald-hero::after { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: -1; }
+.emerald-hero::before {
+  background-image: linear-gradient(#ffffff0b 1px, transparent 1px), linear-gradient(90deg, #ffffff0b 1px, transparent 1px);
+  background-size: 22px 22px; -webkit-mask-image: linear-gradient(90deg, transparent, #000); mask-image: linear-gradient(90deg, transparent, #000);
+  animation: gridDrift 12s linear infinite;
+}
+.emerald-hero::after {
+  background: repeating-radial-gradient(circle at 82% 50%, transparent 0 34px, rgba(185, 246, 215, 0.2) 35px 36px);
+  -webkit-mask-image: linear-gradient(90deg, transparent 30%, #000); mask-image: linear-gradient(90deg, transparent 30%, #000);
+  animation: heroPulse 5s ease-in-out infinite;
+}
+@keyframes heroPulse { 50% { opacity: .45; } }
+.emerald-hero h1 { color: #fff; }
+.emerald-hero p, .emerald-hero .text-gray-500, .emerald-hero .text-gray-400 { color: #d4f6e5; }
+.emerald-hero .animate-wave { color: #b3f5d4; }
+
+/* account menu */
+html.theme-glass header .animate-pop-in:not([class*="w-[calc"]) { background-color: rgba(248, 255, 251, 0.96); border-color: rgba(255, 255, 255, 0.7); backdrop-filter: blur(24px); }
+.account-chevron { transition: transform .25s; }
+[aria-expanded="true"] > .account-chevron { transform: rotate(180deg); }
 
 @media (prefers-reduced-motion: reduce) {
-  .glass-orb, .animate-wave, html.theme-glass .nav-item.nav-active, html.theme-glass .nav-item.nav-active svg,
-  html.theme-glass .animate-card-in, html.theme-glass .animate-page-in { animation: none !important; }
-  html.theme-glass .stat-card::after { display: none; }
+  .glass-orb, .animate-wave, .emerald-hero::before, .emerald-hero::after,
+  html.theme-glass .app-canvas::before, html.theme-glass .app-canvas::after, html.theme-glass-dark .app-canvas::before, html.theme-glass-dark .app-canvas::after,
+  html.theme-glass aside .nav-item.nav-active, html.theme-glass aside .nav-item.nav-active > span:first-child,
+  html.theme-glass-dark aside .nav-item.nav-active, html.theme-glass-dark aside .nav-item.nav-active > span:first-child,
+  html.theme-glass main .bg-blue-600, html.theme-glass main .bg-blue-500, html.theme-glass-dark main .bg-blue-600, html.theme-glass-dark main .bg-blue-500,
+  html.theme-glass .animate-card-in, html.theme-glass .animate-page-in, html.theme-glass-dark .animate-card-in, html.theme-glass-dark .animate-page-in { animation: none !important; }
+  html.theme-glass .stat-card::after, html.theme-glass-dark .stat-card::after { display: none; }
 }
-
-/* warm the cool-coloured stat icons (violet / pink / blue) to match the amber glass look */
-html.theme-glass .stat-card > div:first-child.bg-violet-50,
-html.theme-glass .stat-card > div:first-child.bg-pink-50,
-html.theme-glass .stat-card > div:first-child.bg-blue-50 { background-color: rgba(234, 122, 26, 0.13); color: #c2570c; }
 
 /* sidebar labels ease in when the rail widens on hover */
 .sb-fade { animation: fadeIn 0.28s ease both; }
 @media (prefers-reduced-motion: reduce) { .sb-fade { animation: none; } }
+
+/* ── Login page: emerald glass ── */
+.login-emerald {
+  background: #e8f1ed;
+}
+.login-emerald::before, .login-emerald::after { content: ''; position: absolute; inset: 0; pointer-events: none; }
+.login-emerald::before {
+  background-image: radial-gradient(ellipse at 15% 25%, #a6dfc8 0, transparent 45%), radial-gradient(ellipse at 85% 15%, #d3efc1 0, transparent 48%), radial-gradient(ellipse at 80% 90%, #8bcdbd 0, transparent 47%);
+  background-size: 150% 150%; animation: aurora 13s ease-in-out infinite alternate;
+}
+.login-emerald::after {
+  background-image: linear-gradient(#27674b0d 1px, transparent 1px), linear-gradient(90deg, #27674b0d 1px, transparent 1px);
+  background-size: 32px 32px; animation: gridDrift 24s linear infinite;
+}
+.login-art {
+  position: relative; overflow: hidden; isolation: isolate;
+  background: radial-gradient(ellipse at 75% 65%, #3b9979, #125745 48%, #0c3028 85%);
+  box-shadow: 0 18px 50px rgba(18, 87, 69, 0.28);
+}
+.login-art::before {
+  content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background-image: linear-gradient(#ffffff0b 1px, transparent 1px), linear-gradient(90deg, #ffffff0b 1px, transparent 1px);
+  background-size: 35px 35px; -webkit-mask-image: linear-gradient(90deg, transparent, #000); mask-image: linear-gradient(90deg, transparent, #000);
+  animation: gridDrift 12s linear infinite;
+}
+.login-art::after {
+  content: ''; position: absolute; inset: -50%; z-index: -1; pointer-events: none;
+  background: conic-gradient(transparent, #baffda44, transparent 35%); animation: loginSpin 9s linear infinite;
+}
+@keyframes loginSpin { to { transform: rotate(360deg); } }
+.login-orb { position: absolute; right: -120px; top: 50%; width: 380px; height: 380px; margin-top: -190px; z-index: -1; pointer-events: none; opacity: .6; border: 1px solid #ffffff25; border-radius: 50%; animation: loginSpin 10s linear infinite; }
+.login-orb::before, .login-orb::after { content: ''; position: absolute; border-radius: 50%; }
+.login-orb::before { inset: 22px; border: 1px dashed #b3f5d480; }
+.login-orb::after { inset: 58px; border: 1px solid #b3f5d480; }
+.login-orb i { position: absolute; top: 12px; left: 80px; width: 11px; height: 11px; border-radius: 50%; background: #b9ffe1; box-shadow: 0 0 20px #b9ffe1; }
+.login-chip { background: rgba(255, 255, 255, 0.1); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2); }
+.login-chip:hover { background: rgba(255, 255, 255, 0.18); }
+.login-form-card {
+  background: linear-gradient(125deg, rgba(255, 255, 255, 0.92), rgba(255, 255, 255, 0.7));
+  border-color: rgba(255, 255, 255, 0.85); box-shadow: 0 18px 65px rgba(26, 101, 72, 0.18), inset 0 1px 0 #fff9;
+}
+.login-form-card::before {
+  content: ''; display: block; width: 36px; height: 3px; border-radius: 4px; margin-bottom: 18px;
+  background: linear-gradient(90deg, #0d805c, #99e4b7, #0d805c); background-size: 200%; animation: buttonFlow 3s infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .login-emerald::before, .login-emerald::after, .login-art::before, .login-art::after, .login-orb, .login-form-card::before { animation: none !important; }
+}
+
+/* the data-loading skeleton overlay must not paint a flat colour over the emerald backdrop */
+html.theme-glass main > .absolute.inset-0, html.theme-glass-dark main > .absolute.inset-0 { background: transparent; }
+
+/* gradient / stone buttons and avatars -> emerald (light and dark) */
+html.theme-glass main .from-blue-600, html.theme-glass main .from-blue-500, html.theme-glass main .from-indigo-600, html.theme-glass main .from-stone-600, html.theme-glass main .from-stone-700,
+html.theme-glass-dark main .from-blue-600, html.theme-glass-dark main .from-blue-500, html.theme-glass-dark main .from-indigo-600, html.theme-glass-dark main .from-stone-600, html.theme-glass-dark main .from-stone-700,
+html.theme-glass-dark header .from-stone-600, html.theme-glass header .from-stone-600 { --tw-gradient-from: #14976d; }
+html.theme-glass main .to-indigo-600, html.theme-glass main .to-blue-600, html.theme-glass main .to-indigo-700, html.theme-glass main .to-purple-600, html.theme-glass main .to-stone-800, html.theme-glass main .to-stone-900,
+html.theme-glass-dark main .to-indigo-600, html.theme-glass-dark main .to-blue-600, html.theme-glass-dark main .to-indigo-700, html.theme-glass-dark main .to-purple-600, html.theme-glass-dark main .to-stone-800, html.theme-glass-dark main .to-stone-900,
+html.theme-glass-dark header .to-stone-800, html.theme-glass header .to-stone-800 { --tw-gradient-to: #086348; }
+html.theme-glass main .bg-stone-800, html.theme-glass main .bg-stone-900, html.theme-glass-dark main .bg-stone-800, html.theme-glass-dark main .bg-stone-900 { background-color: #087b59; }
+html.theme-glass-dark main .bg-gray-950, html.theme-glass-dark main .bg-slate-900 { background-color: rgba(16, 46, 39, 0.6); }
+
+/* phones: the closed drawer sits off-screen, so its shadow/border must not leak onto the page edge */
+@media (max-width: 1023px) {
+  html.theme-glass aside:not(.translate-x-0), html.theme-glass-dark aside:not(.translate-x-0) { box-shadow: none; border-color: transparent; }
+}
+
+@keyframes floatCard { 50% { transform: translateY(-6px); } }
+@media (prefers-reduced-motion: reduce) { .login-chip { animation: none !important; } }
+
+/* ── Login page v2: one full-screen dark-emerald scene, no scrolling on desktop ── */
+.login-screen {
+  background: radial-gradient(ellipse at 38% 50%, #2f7d65 0, #14513f 38%, #0b2f27 75%, #081f1a 100%);
+  isolation: isolate; overflow-x: hidden;
+}
+.login-screen::before, .login-screen::after { content: ''; position: absolute; pointer-events: none; z-index: 0; }
+.login-screen::before {
+  inset: 0;
+  background-image: linear-gradient(#ffffff0d 1px, transparent 1px), linear-gradient(90deg, #ffffff0d 1px, transparent 1px);
+  background-size: 34px 34px; animation: gridDrift 14s linear infinite;
+}
+.login-screen::after {
+  inset: -50%; background: conic-gradient(transparent, #baffda26, transparent 30%); animation: loginSpin 16s linear infinite;
+}
+.login-card-wrap { position: relative; }
+.login-card-wrap::before {
+  content: ''; position: absolute; z-index: -1; width: 150%; aspect-ratio: 1; left: 50%; top: 42%; transform: translate(-50%, -50%);
+  border: 1px solid #ffffff22; border-radius: 50%; pointer-events: none; animation: loginSpin 40s linear infinite;
+}
+.login-form-card { background: linear-gradient(135deg, rgba(255,255,255,0.88), rgba(214,236,226,0.78)); }
+@media (prefers-reduced-motion: reduce) { .login-screen::before, .login-screen::after, .login-card-wrap::before { animation: none !important; } }
+
+/* ── Sidebar menu: still scrolls, but no visible scrollbar ── */
+aside nav { scrollbar-width: none; -ms-overflow-style: none; }
+aside nav::-webkit-scrollbar { display: none; width: 0; height: 0; }
+
+/* the slim sidebar shows only the "A+" mark: no padding inside the little logo tile */
+html.theme-glass aside img[alt="Company Logo"][style*="width: 30px"], html.theme-glass-dark aside img[alt="Company Logo"][style*="width: 30px"] {
+  padding: 0; width: 34px !important; height: 34px !important; border-radius: 9px;
+}
+
+/* ── Personal preferences (Settings > Preferences) ── */
+html.motion-off *, html.motion-off *::before, html.motion-off *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+html.ui-text-small { font-size: 14.5px; }
+html.ui-text-large { font-size: 17.5px; }
+html.ui-compact main { padding: 0.75rem; }
+html.ui-compact main td, html.ui-compact main th { padding-top: 0.4rem !important; padding-bottom: 0.4rem !important; }
+html.ui-compact main .space-y-6 > :not([hidden]) ~ :not([hidden]) { margin-top: 0.9rem; }
+html.ui-compact main .gap-6 { gap: 0.9rem; }
+html.ui-compact main .p-6 { padding: 1rem; }
+html.ui-compact main .py-5 { padding-top: 0.75rem; padding-bottom: 0.75rem; }
+
+/* Native dropdown lists: in dark mode the options inherited white text on a white list, so they looked empty. */
+html.theme-glass-dark select,
+html.dark select { color-scheme: dark; }
+html.theme-glass-dark select option,
+html.theme-glass-dark select optgroup,
+html.dark select option,
+html.dark select optgroup { background-color: #14332b; color: #ecfdf5; }
+html.theme-glass:not(.theme-glass-dark) select option { background-color: #fff; color: #111827; }
+
+/* Users: side panel slides in from the right (half-window "New / Edit Team Member") */
+@keyframes drawerIn { from { transform: translateX(48px); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
+.animate-drawer-in { animation: drawerIn 0.28s cubic-bezier(.22,.61,.36,1) both; }
+@media (prefers-reduced-motion: reduce) { .animate-drawer-in { animation: none !important; } }

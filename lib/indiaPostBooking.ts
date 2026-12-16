@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { query, withNamedLock } from '@/lib/db'
 import { buildBarcode } from '@/lib/indiaPostBarcode'
-import { rootUrl, v1Url, indiaPostPostJson, indiaPostPostRaw, isIndiaPostConfigured, loadIndiaPostSettings } from '@/lib/indiaPost'
+import { rootUrl, v1Url, indiaPostPostJson, indiaPostPostRaw, isIndiaPostConfigured, loadIndiaPostSettings, explainBody, searchOffices } from '@/lib/indiaPost'
 
 // Creates India Post shipments (Speed Post / Business Parcel) through the Bulk Booking API, keeps the barcode numbers
 // we hand out, and generates the address label. Sender details, customer / contract id and the barcode series India Post
@@ -18,14 +18,19 @@ export class ApiFailure extends Error {
   }
 }
 
-export async function getBookingConfig() {
+// India Post issues a separate contract id and barcode series per product: Speed Post (SPP) and Business Parcel (IPP).
+export type Service = 'SP' | 'BP'
+export const serviceOf = (product: unknown): Service => (product === 'BP' ? 'BP' : 'SP')
+
+export async function getBookingConfig(service: Service = 'SP') {
   const v = await loadIndiaPostSettings()
+  const bp = service === 'BP'
   return {
     customerId: v.customerId,
-    contractId: v.contractId,
-    prefix: String(v.barcodePrefix || '').toUpperCase(),
-    serialStart: Number(v.barcodeStart) || 0,
-    serialEnd: Number(v.barcodeEnd) || 0,
+    contractId: bp ? v.bpContractId : v.contractId,
+    prefix: String((bp ? v.bpBarcodePrefix : v.barcodePrefix) || '').toUpperCase(),
+    serialStart: Number(bp ? v.bpBarcodeStart : v.barcodeStart) || 0,
+    serialEnd: Number(bp ? v.bpBarcodeEnd : v.barcodeEnd) || 0,
     dropoffOfficeId: v.dropoffOfficeId,
     sender: {
       name: v.senderName, company: v.senderCompany, address: v.senderAddress, city: v.senderCity, state: v.senderState,
@@ -35,13 +40,14 @@ export async function getBookingConfig() {
 }
 type BookingConfig = Awaited<ReturnType<typeof getBookingConfig>>
 
-export async function bookingMissingConfig(): Promise<string[]> {
-  const c = await getBookingConfig()
+export async function bookingMissingConfig(service: Service = 'SP'): Promise<string[]> {
+  const c = await getBookingConfig(service)
+  const tag = service === 'BP' ? ' (Business Parcel / IPP)' : ' (Speed Post / SPP)'
   const missing: string[] = []
   if (!isIndiaPostConfigured()) missing.push('Username / Password')
   for (const [k, v] of Object.entries({
-    'Bulk customer ID': c.customerId, 'Contract ID': c.contractId, 'Barcode prefix': c.prefix,
-    'Barcode series from': c.serialStart, 'Barcode series to': c.serialEnd,
+    'Bulk customer ID': c.customerId, ['Contract ID' + tag]: c.contractId, ['Barcode prefix' + tag]: c.prefix,
+    ['Barcode series from' + tag]: c.serialStart, ['Barcode series to' + tag]: c.serialEnd,
     'Sender name': c.sender.name, 'Sender address': c.sender.address, 'Sender city': c.sender.city,
     'Sender pincode': c.sender.pincode, 'Sender mobile': c.sender.mobile,
   })) if (!v) missing.push(k)
@@ -113,8 +119,8 @@ export async function listShipments(opts: { search?: string; status?: string; li
       ORDER BY createdAt DESC LIMIT ${limit}`, params)
 }
 
-export async function barcodesLeft(): Promise<number | null> {
-  const c = await getBookingConfig()
+export async function barcodesLeft(service: Service = 'SP'): Promise<number | null> {
+  const c = await getBookingConfig(service)
   if (!c.prefix || !c.serialEnd) return null
   await ensureShipmentsTable()
   const rows = await query<{ used: number }>('SELECT COUNT(*) AS used FROM india_post_shipments WHERE prefix = ? AND serial BETWEEN ? AND ?', [c.prefix, c.serialStart, c.serialEnd])
@@ -144,7 +150,7 @@ export function buildArticle(input: Record<string, any>, cfg: BookingConfig, bar
   const weight = Math.round(Number(input.weight))
   const isBP = input.product === 'BP'
   const isDoc = !isBP && weight < 500
-  const articleType = isBP ? 'BUSINESS_PARCEL' : isDoc ? 'SP_INLAND_DOC' : 'SP_INLAND_PARCEL'
+  const articleType = (isBP && input.articleTypeOverride) || (isBP ? 'BUSINESS_PARCEL' : isDoc ? 'SP_INLAND_DOC' : 'SP_INLAND_PARCEL')
   const [s1, s2, s3] = splitAddress(input.senderAddress ?? cfg.sender.address)
   const [r1, r2, r3] = splitAddress(input.receiverAddress)
   const dim = (v: unknown) => (isDoc ? '' : String(Number(v) || '')) // documents are booked by weight only
@@ -204,33 +210,64 @@ export function validateArticle(a: Record<string, any>): string[] {
 }
 
 export async function createShipment({ actor, input }: { actor: string; input: Record<string, any> }) {
-  const missing = await bookingMissingConfig()
+  const service = serviceOf(input.product)
+  const missing = await bookingMissingConfig(service)
   if (missing.length) throw new ApiFailure(`India Post booking is not set up. Fill in Courier Settings: ${missing.join(', ')}`, 400)
   await ensureShipmentsTable()
-  const cfg = await getBookingConfig()
+  const cfg = await getBookingConfig(service)
 
   // Barcodes are handed out one at a time (a MySQL lock), picking the lowest unused serial of our allotted series.
   return withNamedLock('india_post_barcode', 15, async exec => {
     const used = await exec('SELECT serial FROM india_post_shipments WHERE prefix = ? AND serial BETWEEN ? AND ?', [cfg.prefix, cfg.serialStart, cfg.serialEnd])
-    const taken = new Set(used.map((r: any) => r.serial))
-    let serial = cfg.serialStart
-    while (taken.has(serial) && serial <= cfg.serialEnd) serial++
-    if (serial > cfg.serialEnd) throw new ApiFailure('The allotted India Post barcode series is used up. Ask India Post for a new series.', 400)
+    const taken = new Set<number>(used.map((r: any) => r.serial))
+    const nextFree = (from: number) => { let s = from; while (taken.has(s) && s <= cfg.serialEnd) s++; return s }
 
-    const barcode = buildBarcode(cfg.prefix, serial)
-    const article = buildArticle(input, cfg, barcode)
-    const problems = validateArticle(article)
-    if (problems.length) throw new ApiFailure(problems.join('. '), 400, problems)
+    // India Post answers "Duplicate article: Already booked today or yesterday" when a barcode was already booked
+    // (the UAT barcode series is shared by every tester). Such a barcode is skipped and the next one is tried;
+    // nothing is saved for a skipped barcode, and the number of tries is capped.
+    const MAX_TRIES = 10
+    let serial = nextFree(cfg.serialStart)
+    let ok: any = null
+    let json: any = null
+    let barcode = ''
+    let article: Record<string, any> = {}
+    let skipped = 0
+    let triedBpAlias = false
+    for (;;) {
+      if (serial > cfg.serialEnd) {
+        throw new ApiFailure(skipped
+          ? `Every barcode tried (${skipped}) was already booked at India Post and the rest of the series is used up. Use a different part of the series in Courier Settings.`
+          : 'The allotted India Post barcode series is used up. Ask India Post for a new series.', 400)
+      }
+      barcode = buildBarcode(cfg.prefix, serial)
+      article = buildArticle(input, cfg, barcode)
+      const problems = validateArticle(article)
+      if (problems.length) throw new ApiFailure(problems.join('. '), 400, problems)
 
-    const { res, json } = await indiaPostPostJson(`${rootUrl()}/process-articles/${cfg.customerId}`, { articles: [article] })
-    if (!res.ok || !json?.success) {
-      const detail = Array.isArray(json?.errors) ? json.errors.map((e: any) => e.msg || e).join('; ') : json?.message || ''
-      throw new ApiFailure(`India Post booking failed (${res.status})${detail ? `: ${detail}` : ''}`, 502)
+      const out = await indiaPostPostJson(`${rootUrl()}/process-articles/${cfg.customerId}`, { articles: [article] })
+      json = out.json
+      const isDuplicate = (text: string) => /duplicate|already booked/i.test(text)
+      // The document lists both "BP" and "BUSINESS_PARCEL" for the Business Parcel article type. If India Post says the
+      // contract has no service type for "BUSINESS_PARCEL", try the short name "BP" once for this same barcode.
+      const noServiceType = (text: string) => /service_type/i.test(text)
+      const bpAlias = (text: string) => service === 'BP' && !triedBpAlias && !input.articleTypeOverride && noServiceType(text)
+      if (!out.res.ok || !json?.success) {
+        const detail = explainBody(json)
+        if (bpAlias(detail)) { triedBpAlias = true; input = { ...input, articleTypeOverride: 'BP' }; continue }
+        if (isDuplicate(detail) && skipped < MAX_TRIES - 1) { skipped++; taken.add(serial); serial = nextFree(serial + 1); continue }
+        throw new ApiFailure(`India Post booking failed (${out.res.status})${detail ? `: ${detail}` : ''}${isDuplicate(detail) ? ' (tried ' + (skipped + 1) + ' barcodes; try a different part of the series, or change the shipment details)' : ''}`, 502)
+      }
+      const errored = (json.error_articles || []).find((e: any) => e.barcode_no === barcode)
+      if (errored) {
+        const why = (errored.errors || []).join('; ')
+        if (bpAlias(why)) { triedBpAlias = true; input = { ...input, articleTypeOverride: 'BP' }; continue }
+        if (isDuplicate(why) && skipped < MAX_TRIES - 1) { skipped++; taken.add(serial); serial = nextFree(serial + 1); continue }
+        throw new ApiFailure(`India Post rejected the shipment: ${why}${isDuplicate(why) ? ' (tried ' + (skipped + 1) + ' barcodes; try a different part of the series, or change the shipment details)' : ''}`, 422, errored.errors)
+      }
+      ok = (json.valid_articles || []).find((v: any) => v.barcode_no === barcode)
+      if (!ok) throw new ApiFailure('India Post did not confirm the shipment. Nothing was saved.', 502)
+      break
     }
-    const errored = (json.error_articles || []).find((e: any) => e.barcode_no === barcode)
-    if (errored) throw new ApiFailure(`India Post rejected the shipment: ${(errored.errors || []).join('; ')}`, 422, errored.errors)
-    const ok = (json.valid_articles || []).find((v: any) => v.barcode_no === barcode)
-    if (!ok) throw new ApiFailure('India Post did not confirm the shipment. Nothing was saved.', 502)
 
     await exec(
       `INSERT INTO india_post_shipments
@@ -254,7 +291,16 @@ const istStamp = (d: Date) => {
 export async function fetchLabelPdf(shipment: any): Promise<Buffer> {
   const cfg = await getBookingConfig()
   const a = JSON.parse(shipment.article || '{}')
-  const isBP = a.article_type === 'BUSINESS_PARCEL'
+  const isBP = a.article_type === 'BUSINESS_PARCEL' || a.article_type === 'BP'
+  // The label API (revised UAT document) also wants the booking office (name + pincode) and the payment mode.
+  // The office is the drop-off office the shipment was booked at; its name comes from India Post's pincode data.
+  let officeName = ''
+  let officePin = String(a.drop_off_pincode || a.sender_pincode || '')
+  try {
+    const offices = await searchOffices(officePin)
+    const o = offices.find((x: any) => String(x.office_id) === String(a.pickup_dropoff_office_id))
+    if (o) { officeName = String(o.office_name || ''); officePin = String(o.pincode || officePin) }
+  } catch { /* keep the fallbacks below */ }
   const body = [{
     customer_id: Number(cfg.customerId), destination_pin: a.receiver_pincode,
     booking_datetime: istStamp(new Date(shipment.createdAt)),
@@ -269,14 +315,15 @@ export async function fetchLabelPdf(shipment: any): Promise<Buffer> {
     sender_name: a.sender_name, sender_mobile: a.sender_mobile_no,
     sender_addressl1: a.sender_add_line_1, sender_addressl2: a.sender_add_line_2, sender_addressl3: a.sender_add_line_3,
     sender_city: a.sender_city, sender_pin: a.sender_pincode, sender_state: a.sender_state,
-    transmission_mode: 'S', size: 'A6', identifier: 'Domestic', priority: false, registered_flag: false,
+    transmission_mode: 'S', payment_mode: 'CO', booking_office_name: officeName || 'Booking office', booking_office_pin: officePin,
+    size: 'A6', identifier: 'Domestic', priority: false, registered_flag: false,
     bkg_ref_id: shipment.bookingRef || '',
   }]
   const { res, buffer, contentType } = await indiaPostPostRaw(`${v1Url()}/label/create/domestic`, body)
   const isPdf = /pdf/i.test(contentType) || buffer.subarray(0, 4).toString() === '%PDF'
   if (!res.ok || !isPdf) {
     let detail = ''
-    try { const j = JSON.parse(buffer.toString('utf8')); detail = j.message || (Array.isArray(j.errors) ? j.errors.map((e: any) => e.msg || e).join('; ') : '') } catch { /* not JSON */ }
+    try { const j = JSON.parse(buffer.toString('utf8')); detail = explainBody(j) } catch { /* not JSON */ }
     throw new ApiFailure(`India Post label failed (${res.status})${detail ? `: ${detail}` : ''}`, 502)
   }
   return buffer

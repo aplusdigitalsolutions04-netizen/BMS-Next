@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react';
+import WeeklyReports from './WeeklyReports';
 import { useApp } from '../../store/AppContext';
 import { formatFileSize } from '../../utils/helpers';
 import {
@@ -127,6 +128,8 @@ export default function Reports() {
           ))}
         </div>
       </div>
+
+      <WeeklyReports />
 
       {/* Report Selector */}
       <div className="flex flex-wrap gap-3">

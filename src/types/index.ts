@@ -98,6 +98,7 @@ export interface FirmDocument {
   fileSize: number;
   fileType: string;
   filePath?: string;
+  onDrive?: boolean | null;   // false = the file is only on this server, not in Google Drive
   uploadedBy: string;
   uploadDate: string;
   version: number;
@@ -224,4 +225,4 @@ export interface BidTemplate {
   firm?: { id: string; name: string; firmCode: string } | null;
 }
 
-export type ViewMode = 'dashboard' | 'firms' | 'documents' | 'categories' | 'departments' | 'tags' | 'statuses' | 'firm-types' | 'bid-categories' | 'item-categories' | 'clients' | 'users' | 'roles' | 'audit' | 'reports' | 'search' | 'settings' | 'expiry' | 'notifications' | 'profile' | 'bids' | 'saved-bids' | 'bid-docs' | 'templates' | 'approvals' | 'sheets' | 'direct-link' | 'google-drive' | 'courier' | 'courier-settings';
+export type ViewMode = 'dashboard' | 'firms' | 'documents' | 'categories' | 'departments' | 'tags' | 'statuses' | 'firm-types' | 'bid-categories' | 'item-categories' | 'clients' | 'users' | 'roles' | 'audit' | 'reports' | 'search' | 'settings' | 'expiry' | 'notifications' | 'profile' | 'bids' | 'saved-bids' | 'bid-docs' | 'templates' | 'approvals' | 'sheets' | 'direct-link' | 'google-drive' | 'courier' | 'courier-settings' | 'preferences' | 'pricing-sheet' | 'landing-sheet' | 'bid-status' | 'bid-discussion' | 'reason-master' | 'letter-settings';

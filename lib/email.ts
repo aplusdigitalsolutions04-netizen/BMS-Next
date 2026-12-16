@@ -53,21 +53,30 @@ export async function dispatchNotification(
     const recipients = new Set(admins.map((a) => a.email))
 
     if (uploaderId && uploaderId !== 'system') {
-      // Prefer an exact username match (unique) over fullName (which two active users
-      // could share) -- and only fall back to fullName when it uniquely identifies one
-      // active user, so a notification never goes to the wrong person's inbox.
-      const byUsername = await query<{ email: string }>(
-        `SELECT email FROM user WHERE username = ? AND isActive = 1 LIMIT 1`,
-        [uploaderId]
-      )
-      if (byUsername[0]?.email) {
-        recipients.add(byUsername[0].email)
+      // A bid can be assigned to several users ("A, B") or to everyone ("All Users").
+      const names = uploaderId.split(',').map((n) => n.trim()).filter(Boolean)
+      if (names.includes('All Users')) {
+        const everyone = await query<{ email: string }>(`SELECT email FROM user WHERE isActive = 1`)
+        everyone.forEach((u) => recipients.add(u.email))
       } else {
-        const byFullName = await query<{ email: string }>(
-          `SELECT email FROM user WHERE fullName = ? AND isActive = 1`,
-          [uploaderId]
-        )
-        if (byFullName.length === 1) recipients.add(byFullName[0].email)
+        for (const name of names) {
+          // Prefer an exact username match (unique) over fullName (which two active users
+          // could share) -- and only fall back to fullName when it uniquely identifies one
+          // active user, so a notification never goes to the wrong person's inbox.
+          const byUsername = await query<{ email: string }>(
+            `SELECT email FROM user WHERE username = ? AND isActive = 1 LIMIT 1`,
+            [name]
+          )
+          if (byUsername[0]?.email) {
+            recipients.add(byUsername[0].email)
+          } else {
+            const byFullName = await query<{ email: string }>(
+              `SELECT email FROM user WHERE fullName = ? AND isActive = 1`,
+              [name]
+            )
+            if (byFullName.length === 1) recipients.add(byFullName[0].email)
+          }
+        }
       }
     }
 
@@ -195,5 +204,22 @@ export async function sendShareEmail(
   } catch (err) {
     console.error('Error sending share email:', err)
     throw err
+  }
+}
+
+// Email to specific users only (e.g. the people tagged in a bid chat). Never throws: a mail problem must not break
+// the action that triggered it.
+export async function sendEmailToUsers(userIds: string[], subject: string, message: string) {
+  try {
+    if (!userIds.length) return
+    const t = await getTransporter()
+    if (!t) return
+    const ph = userIds.map(() => '?').join(',')
+    const rows = await query<{ email: string }>(`SELECT email FROM user WHERE id IN (${ph}) AND isActive = 1 AND isDeleted = 0`, userIds)
+    const to = Array.from(new Set(rows.map(r => r.email).filter(Boolean)))
+    if (!to.length) return
+    await t.sendMail({ from: `"Aplusdigitalsolutions" <${process.env.SMTP_USER || 'no-reply@portal.local'}>`, to: to.join(', '), subject, text: message })
+  } catch (err) {
+    console.error('sendEmailToUsers failed:', err)
   }
 }
