@@ -86,7 +86,6 @@ export default function WeeklyReports() {
             <Kpi label="Closing in 7 days" value={r.kpis.closing} />
             <Kpi label="Open bids" value={r.kpis.openBids} />
             <Kpi label="Awarded" value={r.kpis.awarded} />
-            <Kpi label="Waiting approval" value={r.kpis.pendingApprovals} />
             <Kpi label="Expiring / expired docs" value={r.kpis.expiring + r.kpis.expired} />
           </div>
 

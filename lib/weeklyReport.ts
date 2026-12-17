@@ -29,10 +29,9 @@ export async function buildWeeklyReport(): Promise<WeeklyReportData> {
     n(`SELECT COUNT(*) n FROM bid_message WHERE isDeleted = 0 AND createdOn ${W}`),
     n(`SELECT COUNT(*) n FROM bid_message WHERE isDeleted = 0 AND createdOn ${P}`),
   ])
-  const [openBids, awarded, pendingApprovals, expiring, expired, notOnDrive, closingCount] = await Promise.all([
+  const [openBids, awarded, expiring, expired, notOnDrive, closingCount] = await Promise.all([
     n(`SELECT COUNT(*) n FROM biddocument WHERE isDeleted = 0 AND isCompleted = 0`),
     n(`SELECT COUNT(*) n FROM biddocument WHERE isDeleted = 0 AND bidStatus = 'BID_RA_AWARDED'`),
-    n(`SELECT COUNT(*) n FROM documentmeta dm JOIN document d ON d.id = dm.documentId WHERE d.isDeleted = 0 AND dm.approvalStatus = 'PENDING'`),
     n(`SELECT COUNT(*) n FROM document WHERE isDeleted = 0 AND isArchived = 0 AND expiryDate IS NOT NULL AND expiryDate >= CURDATE() AND expiryDate < DATE_ADD(CURDATE(), INTERVAL 30 DAY)`),
     n(`SELECT COUNT(*) n FROM document WHERE isDeleted = 0 AND isArchived = 0 AND expiryDate IS NOT NULL AND expiryDate < CURDATE()`),
     n(`SELECT COUNT(*) n FROM documentmeta dm JOIN document d ON d.id = dm.documentId WHERE d.isDeleted = 0 AND dm.filePath IS NOT NULL AND dm.filePath <> '' AND NOT EXISTS (SELECT 1 FROM drive_files df WHERE df.filename = SUBSTRING_INDEX(dm.filePath, '/', -1))`),
@@ -74,7 +73,6 @@ export async function buildWeeklyReport(): Promise<WeeklyReportData> {
   const missingBids = closing.filter(c => c.missingDocs > 0)
   if (closing.length) analysis.push({ level: missingBids.length ? 'risk' : 'good', text: `${closing.length} bid(s) close in the next 7 days${missingBids.length ? `, and ${missingBids.length} of them still miss compulsory documents (${missingBids.slice(0, 3).map(b => b.label).join(', ')}${missingBids.length > 3 ? '...' : ''}).` : ', and all their compulsory documents are in.'}` })
   else analysis.push({ level: 'good', text: 'No bid closes in the next 7 days.' })
-  if (pendingApprovals) analysis.push({ level: pendingApprovals > 5 ? 'warn' : 'info', text: `${pendingApprovals} document(s) are waiting for approval.` })
   if (expired) analysis.push({ level: 'risk', text: `${expired} document(s) have already expired and ${expiring} more expire within 30 days.` })
   else if (expiring) analysis.push({ level: 'warn', text: `${expiring} document(s) expire within 30 days.` })
   if (notOnDrive) analysis.push({ level: 'warn', text: `${notOnDrive} file(s) are saved only on the server, not in Google Drive.` })
@@ -84,7 +82,7 @@ export async function buildWeeklyReport(): Promise<WeeklyReportData> {
 
   return {
     period: { from: iso(from), to: iso(to) },
-    kpis: { newBids, documents: docs, messages: msgs, openBids, awarded, pendingApprovals, expiring, expired, notOnDrive, closing: closingCount },
+    kpis: { newBids, documents: docs, messages: msgs, openBids, awarded, expiring, expired, notOnDrive, closing: closingCount },
     prev: { newBids: newBidsPrev, documents: docsPrev, messages: msgsPrev },
     daily, byStatus, workload, closing, analysis,
   }
@@ -102,6 +100,6 @@ export function reportAsText(d: WeeklyReportData): string {
   return [`Weekly report ${d.period.from} to ${d.period.to}`, '',
     `New bids: ${k.newBids} | Documents added: ${k.documents} | Chat messages: ${k.messages}`,
     `Open bids: ${k.openBids} | Awarded: ${k.awarded} | Closing in 7 days: ${k.closing}`,
-    `Pending approvals: ${k.pendingApprovals} | Expiring (30 d): ${k.expiring} | Expired: ${k.expired} | Not on Drive: ${k.notOnDrive}`,
+    `Expiring (30 d): ${k.expiring} | Expired: ${k.expired} | Not on Drive: ${k.notOnDrive}`,
     '', 'Analysis:', ...d.analysis.map(a => `- ${a.text}`), '', 'Charts and the full report: Reports page in the portal.'].join('\n')
 }

@@ -1,3 +1,4 @@
-'use client'
-import ApprovalsManagement from '@/src/components/Approvals/ApprovalsManagement'
-export default function Page() { return <ApprovalsManagement /> }
+import { redirect } from 'next/navigation'
+
+// Document approval was removed from the app.
+export default function Page() { redirect('/dashboard') }

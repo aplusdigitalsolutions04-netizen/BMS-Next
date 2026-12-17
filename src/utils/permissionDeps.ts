@@ -15,6 +15,8 @@ export const PERM_DEPS: PermDep[] = [
     reason: 'The "View documents" button on a firm opens Documents.' },
   { perm: 'bid:edit-parameters', needsAny: ['tab:bids', 'tab:saved-bids'],
     reason: 'Bid parameters are edited inside AI Analyser or Saved Bids.' },
+  { perm: 'bid:edit-after-lock', needsAny: ['tab:bid-docs'],
+    reason: 'Locked bid documents are opened from Bid Submission Files.' },
   { perm: 'reports:generate-weekly', needsAny: ['tab:reports'],
     reason: 'The "Generate now" button is on the Reports page.' },
   { perm: 'show:assign-column', needsAny: ['tab:saved-bids'],

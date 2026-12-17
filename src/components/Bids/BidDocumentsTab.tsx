@@ -23,16 +23,16 @@ import DriveBadge from '../UI/DriveBadge';
 import BidChat from './BidChat';
 import { expandZips } from '../../utils/zipExtract';
 import { useAutomationSettings, bidLockInfo } from '../../hooks/useAutomationSettings';
-import { MessagesSquare, Lock, Share2, ArrowRightLeft } from 'lucide-react';
-import BidPicker from './BidPicker';
-import BidDocShareModal from './BidDocShareModal';
+import { MessagesSquare, Lock, ArrowRightLeft, FolderOpen } from 'lucide-react';
+import BidDocMoveModal from './BidDocMoveModal';
+import CommonDocuments from './CommonDocuments';
+import CommonPickerModal from './CommonPickerModal';
 
 const FONT_FAMILIES = [
   'Arial', 'Times New Roman', 'Georgia', 'Verdana',
   'Segoe UI', 'Courier New', 'Helvetica', 'Calibri',
 ];
 const FONT_SIZES = [8, 9, 10, 11, 12, 13, 14, 16, 18, 20, 22, 24, 28, 32, 36, 48, 72];
-const APPROVAL_WINDOW_HOURS = 48;
 
 interface BidDoc {
   id: string;
@@ -47,15 +47,7 @@ interface BidDoc {
   uploadedBy: string | null;
   uploadDate: string | null;
   firmName: string | null;
-  sharedCount?: number;
-  shareGroup?: string | null;
   approvalStatus: 'PENDING' | 'APPROVED' | 'REJECTED' | null;
-}
-
-function hoursRemaining(uploadDate: string): number {
-  const uploaded = new Date(uploadDate).getTime();
-  const deadline = uploaded + APPROVAL_WINDOW_HOURS * 60 * 60 * 1000;
-  return (deadline - Date.now()) / (1000 * 60 * 60);
 }
 
 interface Props {
@@ -71,8 +63,9 @@ export default function BidDocumentsTab({ savedBids, loadingBids, openGenerateDo
   const { cardBg, textPrimary, textSecondary, inputClass } = getBidTheme(darkMode);
 
   const [searchQuery, setSearchQuery]             = useState('');
-  const [shareDoc, setShareDoc] = useState<{ doc: BidDoc; mode: 'share' | 'move' } | null>(null);
-  const [alsoAddTo, setAlsoAddTo] = useState<string[]>([]);   // other bids that should get the files being uploaded
+  const [moveDoc, setMoveDoc] = useState<BidDoc | null>(null);
+  const [pageView, setPageView] = useState<'bids' | 'common'>('bids');   // top-level tab of this page
+  const [showCommonPicker, setShowCommonPicker] = useState(false);
   const [docSearch, setDocSearch]                 = useState('');   // search inside one bid's documents
   const [bidDocTarget, setBidDocTarget]           = useState<SavedBid | null>(null);
   useEffect(() => { setDocSearch(''); }, [bidDocTarget?.id]);
@@ -80,7 +73,7 @@ export default function BidDocumentsTab({ savedBids, loadingBids, openGenerateDo
   const [unread, setUnread]                       = useState<Record<string, number>>({});
   const [buildingPkg, setBuildingPkg]             = useState(false);
   const automation = useAutomationSettings();
-  const lock = bidLockInfo(automation, bidDocTarget?.bidEndDate, state.currentUser?.roleId === 'ADMIN');
+  const lock = bidLockInfo(automation, bidDocTarget?.bidEndDate, state.currentUser?.roleId === 'ADMIN', hasPerm(state, 'bid:edit-after-lock'));
   const [bidDocFiles, setBidDocFiles]             = useState<File[]>([]);
   const [dragOver, setDragOver]                   = useState(false);
   const uploadSettings = useUploadSettings();
@@ -185,7 +178,6 @@ export default function BidDocumentsTab({ savedBids, loadingBids, openGenerateDo
     let done = 0;
     const failed: string[] = [];
     let lastError = '';
-    const createdIds: string[] = [];
     for (const f of bidDocFiles) {
       try {
         const fd = new FormData();
@@ -196,20 +188,11 @@ export default function BidDocumentsTab({ savedBids, loadingBids, openGenerateDo
         fd.append('uploadedBy', state.currentUser?.fullName || 'system');
         const up = await axios.post('/api/documents', fd, { headers: { 'Content-Type': 'multipart/form-data' } });
         notifyDriveWarning(up.data);
-        if (alsoAddTo.length && up.data?.id) createdIds.push(up.data.id);
         done++;
       } catch (e) {
         failed.push(f.name);
         lastError = axios.isAxiosError(e) ? (e.response?.data?.detail || e.response?.data?.error || e.message) : '';
       }
-    }
-    if (createdIds.length) {
-      let shared = 0;
-      for (const id of createdIds) {
-        try { await axios.post(`/api/documents/${id}/share`, { bidIds: [bidDocTarget.id, ...alsoAddTo] }); shared++; }
-        catch (e) { toast.error(axios.isAxiosError(e) ? (e.response?.data?.error || 'Could not add to the other bids') : 'Could not add to the other bids'); break; }
-      }
-      if (shared) toast.success(`Also added to ${alsoAddTo.length} other bid${alsoAddTo.length > 1 ? 's' : ''}`);
     }
     setUploadingBidDoc(false);
     if (done) {
@@ -222,7 +205,6 @@ export default function BidDocumentsTab({ savedBids, loadingBids, openGenerateDo
       return false;
     }
     setBidDocFiles([]);
-    setAlsoAddTo([]);
     setBidDocTitle('');
     if (bidDocFileRef.current) bidDocFileRef.current.value = '';
     return true;
@@ -394,6 +376,14 @@ export default function BidDocumentsTab({ savedBids, loadingBids, openGenerateDo
             </div>
           </div>
 
+          <div className={`inline-flex p-1 rounded-xl border ${darkMode ? 'bg-gray-800 border-gray-700' : 'bg-gray-100 border-gray-200'}`}>
+            {([['bids', 'Bids'], ['common', 'Common Documents']] as const).map(([k, l]) => (
+              <button key={k} onClick={() => setPageView(k)}
+                className={`px-4 py-1.5 rounded-lg text-sm font-semibold transition ${pageView === k ? 'bg-emerald-600 text-white shadow' : darkMode ? 'text-gray-400 hover:text-white' : 'text-gray-600 hover:text-gray-900'}`}>{l}</button>
+            ))}
+          </div>
+
+          {pageView === 'common' ? <CommonDocuments /> : (<>
           {!loadingBids && savedBids.length > 0 && (
             <div className="relative max-w-md">
               <Search size={16} className={`absolute left-3.5 top-1/2 -translate-y-1/2 ${textSecondary}`} />
@@ -498,6 +488,7 @@ export default function BidDocumentsTab({ savedBids, loadingBids, openGenerateDo
               />
             </div>
           )}
+          </>)}
         </>
       )}
 
@@ -543,6 +534,13 @@ export default function BidDocumentsTab({ savedBids, loadingBids, openGenerateDo
               className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-blue-600 to-indigo-600 hover:shadow-lg hover:shadow-blue-500/25 text-white rounded-xl text-sm font-semibold transition whitespace-nowrap"
             >
               <Sparkles size={15} /> Generate T&amp;C Document
+            </button>}
+            {!lock.locked && hasPerm(state, 'upload') && <button
+              onClick={() => setShowCommonPicker(true)}
+              title="Copy documents from Common Documents into this bid"
+              className={`flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold transition whitespace-nowrap border ${darkMode ? 'border-emerald-600 text-emerald-300 hover:bg-emerald-900/20' : 'border-emerald-600 text-emerald-700 hover:bg-emerald-50'}`}
+            >
+              <FolderOpen size={15} /> Add from Common Documents
             </button>}
             {!lock.locked && <button
               onClick={() => { setBidDocTitle(''); setBidDocFiles([]); setShowBidUploadModal(true); }}
@@ -606,13 +604,9 @@ export default function BidDocumentsTab({ savedBids, loadingBids, openGenerateDo
                   return !q || (d.title || '').toLowerCase().includes(q) || (d.fileName || '').toLowerCase().includes(q);
                 }).map((doc) => {
                   const generated = isGenerated(doc);
-                  const isPending = !generated && doc.approvalStatus === 'PENDING';
-                  const remaining = isPending && doc.uploadDate ? hoursRemaining(doc.uploadDate) : null;
                   return (
                     <div key={doc.id} className={`flex items-center gap-3 p-4 rounded-xl border transition hover:-translate-y-0.5 hover:shadow-md ${
-                      isPending
-                        ? (darkMode ? 'bg-amber-500/10 border-amber-500/50' : 'bg-amber-50 border-amber-300')
-                        : (darkMode ? 'bg-gray-700/50 border-gray-600' : 'bg-gray-50 border-gray-200')
+                      darkMode ? 'bg-gray-700/50 border-gray-600' : 'bg-gray-50 border-gray-200'
                     }`}>
                       <div className={`w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 ${
                         generated ? 'bg-gradient-to-br from-violet-500 to-purple-600' : 'bg-gradient-to-br from-blue-500 to-indigo-600'
@@ -627,22 +621,6 @@ export default function BidDocumentsTab({ savedBids, loadingBids, openGenerateDo
                           <DriveBadge onDrive={doc.onDrive} className="ml-2" />
                         </p>
                         {doc.firmName ? <p className={`text-xs ${textSecondary}`}>{doc.firmName}</p> : null}
-                        {isPending && (
-                          <p className={`flex items-center gap-1 text-xs font-semibold mt-1 ${darkMode ? 'text-amber-400' : 'text-amber-600'}`}>
-                            <Clock size={11} />
-                            Pending approval{remaining !== null && remaining > 0 ? ` — auto-removes in ${Math.max(1, Math.round(remaining))}h` : ' — removing shortly'}
-                          </p>
-                        )}
-                        {!generated && (doc.sharedCount ?? 1) > 1 && (
-                          <p className={`flex items-center gap-1 text-xs font-semibold mt-1 ${darkMode ? 'text-sky-400' : 'text-sky-600'}`}>
-                            <Share2 size={11} /> Shared in {doc.sharedCount} bids
-                          </p>
-                        )}
-                        {!generated && doc.approvalStatus === 'APPROVED' && (
-                          <p className={`flex items-center gap-1 text-xs font-semibold mt-1 ${darkMode ? 'text-emerald-400' : 'text-emerald-600'}`}>
-                            <ShieldCheck size={11} /> Approved
-                          </p>
-                        )}
                       </div>
                       <div className="flex items-center gap-1.5 flex-shrink-0">
                         {generated ? (
@@ -671,11 +649,7 @@ export default function BidDocumentsTab({ savedBids, loadingBids, openGenerateDo
                               className={`p-2 rounded-xl transition ${darkMode ? 'bg-gray-600 hover:bg-gray-500 text-white' : 'bg-white hover:bg-emerald-50 text-emerald-600 border border-gray-200'}`}>
                               <Download size={15} />
                             </button>}
-                            {hasPerm(state, 'upload') && !lock.locked && savedBids.length > 1 && <button onClick={() => setShareDoc({ doc, mode: 'share' })} title="Use this file in other bids / remove it from some"
-                              className={`p-2 rounded-xl transition ${darkMode ? 'bg-gray-600 hover:bg-gray-500 text-white' : 'bg-white hover:bg-sky-50 text-sky-600 border border-gray-200'}`}>
-                              <Share2 size={15} />
-                            </button>}
-                            {hasPerm(state, 'edit') && !lock.locked && savedBids.length > 1 && <button onClick={() => setShareDoc({ doc, mode: 'move' })} title="Move to another bid"
+                            {hasPerm(state, 'edit') && !lock.locked && savedBids.length > 1 && <button onClick={() => setMoveDoc(doc)} title="Move to another bid"
                               className={`p-2 rounded-xl transition ${darkMode ? 'bg-gray-600 hover:bg-gray-500 text-white' : 'bg-white hover:bg-amber-50 text-amber-600 border border-gray-200'}`}>
                               <ArrowRightLeft size={15} />
                             </button>}
@@ -693,16 +667,26 @@ export default function BidDocumentsTab({ savedBids, loadingBids, openGenerateDo
             )}
           </div>
 
-          {shareDoc && (
-            <BidDocShareModal
-              mode={shareDoc.mode}
-              docId={shareDoc.doc.id}
-              docTitle={shareDoc.doc.title}
+          {showCommonPicker && (
+            <CommonPickerModal
+              bidId={bidDocTarget.id}
+              bidLabel={bidDocTarget.gemOrderId || bidDocTarget.title}
+              existingTitles={(bidDocs[bidDocTarget.id] || []).map(d => d.title)}
+              darkMode={darkMode}
+              onClose={() => setShowCommonPicker(false)}
+              onDone={() => { setShowCommonPicker(false); fetchBidDocs(bidDocTarget.id); }}
+            />
+          )}
+
+          {moveDoc && (
+            <BidDocMoveModal
+              docId={moveDoc.id}
+              docTitle={moveDoc.title}
               currentBidId={bidDocTarget.id}
               bids={savedBids}
               darkMode={darkMode}
-              onClose={() => setShareDoc(null)}
-              onDone={() => { setShareDoc(null); fetchBidDocs(bidDocTarget.id); }}
+              onClose={() => setMoveDoc(null)}
+              onDone={() => { setMoveDoc(null); fetchBidDocs(bidDocTarget.id); }}
             />
           )}
 
@@ -773,16 +757,6 @@ export default function BidDocumentsTab({ savedBids, loadingBids, openGenerateDo
                       </li>
                     ))}
                   </ul>
-                )}
-
-                {savedBids.length > 1 && (
-                  <details className="group">
-                    <summary className={`cursor-pointer text-sm font-semibold flex items-center gap-2 ${textPrimary}`}>
-                      <Share2 size={14} /> Same files for other bids too? {alsoAddTo.length > 0 && <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-xs">{alsoAddTo.length} selected</span>}
-                    </summary>
-                    <p className={`text-xs mt-1.5 mb-2 ${textSecondary}`}>Upload once. The files show in every bid you tick here (stored only once).</p>
-                    <BidPicker bids={savedBids} selected={alsoAddTo} onChange={setAlsoAddTo} disabledIds={[bidDocTarget.id]} darkMode={darkMode} />
-                  </details>
                 )}
 
                 <div className="flex items-center gap-3 pt-1">
@@ -930,7 +904,7 @@ export default function BidDocumentsTab({ savedBids, loadingBids, openGenerateDo
             onClose={() => setDocToDelete(null)}
             onConfirm={handleDeleteDoc}
             title="Delete Document"
-            message={(docToDelete?.sharedCount ?? 1) > 1 ? `"${docToDelete?.title}" will be removed from this bid only. It stays in the other ${(docToDelete?.sharedCount ?? 1) - 1} bid(s). Continue?` : 'This document will be permanently deleted. Continue?'}
+            message="This document will be permanently deleted. Continue?"
           />
 
           {chatOpen && (
