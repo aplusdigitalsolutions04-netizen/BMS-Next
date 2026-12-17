@@ -8,8 +8,7 @@ export async function GET(
   try {
     const { id } = await params
     const rows = await query<Record<string, unknown>>(`
-      SELECT d.id, d.title, d.firmId, d.createdOn, d.shareGroup,
-        CASE WHEN d.shareGroup IS NULL THEN 1 ELSE (SELECT COUNT(*) FROM document x WHERE x.shareGroup = d.shareGroup AND x.isDeleted = 0) END AS sharedCount,
+      SELECT d.id, d.title, d.firmId, d.createdOn,
         dm.fileName, dm.fileSize, dm.fileType, dm.filePath, dm.uploadedBy, dm.uploadDate,
         dm.approvalStatus,
         CASE WHEN dm.filePath IS NULL THEN NULL
@@ -21,7 +20,7 @@ export async function GET(
       WHERE d.bidDocumentId = ? AND d.isDeleted = 0
       ORDER BY d.createdOn DESC
     `, [id])
-    return NextResponse.json(rows.map(r => ({ ...r, sharedCount: Number(r.sharedCount) || 1, onDrive: r.onDrive === null ? null : Number(r.onDrive) > 0 })))
+    return NextResponse.json(rows.map(r => ({ ...r, onDrive: r.onDrive === null ? null : Number(r.onDrive) > 0 })))
   } catch (error) {
     console.error('GET bid documents error:', error)
     return NextResponse.json({ error: 'Failed to fetch bid documents' }, { status: 500 })

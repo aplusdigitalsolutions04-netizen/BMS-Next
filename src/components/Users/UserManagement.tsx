@@ -62,10 +62,11 @@ export default function UserManagement() {
   // null = use role defaults; string[] = custom overrides
   const [customPerms, setCustomPerms] = useState<string[] | null>(null);
 
-  const ALL_ACTION_PERMS = ['create', 'edit', 'delete', 'view', 'download', 'upload', 'approve', 'archive'];
+  const ALL_ACTION_PERMS = ['create', 'edit', 'delete', 'view', 'download', 'upload', 'archive'];
   const SPECIAL_PERMS: { key: string; label: string; desc: string }[] = [
     { key: 'show:assign-column', label: 'Assign Column', desc: 'Can view and use the "Assign To" column on bids' },
     { key: 'bid:edit-parameters', label: 'Edit Bid Parameters', desc: 'Can edit extracted parameters after AI bid analysis' },
+    { key: 'bid:edit-after-lock', label: 'Edit Locked Bids', desc: 'Can still upload, edit or delete bid documents after the bid is locked (view-only) - only what their Upload / Edit / Delete permissions allow' },
     { key: 'reports:generate-weekly', label: 'Generate Weekly Report', desc: 'Can press "Generate now" on the Reports page' },
   ];
   const PERM_COLORS: Record<string, string> = {

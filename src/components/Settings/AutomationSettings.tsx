@@ -128,6 +128,7 @@ export default function AutomationSettings() {
         <Line dark={dark} label="Admins are not locked">
           <Switch on={s.uploadLock.adminExempt} disabled={dis} onChange={v => set({ uploadLock: { ...s.uploadLock, adminExempt: v } })} />
         </Line>
+        <p className="text-xs opacity-70 px-1">To let a particular user keep working after the lock, tick &quot;Edit Locked Bids&quot; for them on the Users page.</p>
       </Row>
 
       <Row dark={dark} dis={dis} icon={<BarChart3 size={18} />} title="Weekly report" desc="Builds a report with charts and analysis every week. It is always available under Reports. Email is optional."

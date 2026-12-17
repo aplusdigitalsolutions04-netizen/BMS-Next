@@ -12,15 +12,7 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    // 1. Auto-cleanup: delete pending documents uploaded more than 2 days ago
-    await query(`
-      UPDATE document d
-      JOIN documentmeta dm ON d.id = dm.documentId
-      SET d.isDeleted = 1
-      WHERE dm.approvalStatus = 'PENDING' AND dm.uploadDate < DATE_SUB(NOW(), INTERVAL 2 DAY)
-    `)
-
-    // 2. Fetch documents for expiry checks
+    // Fetch documents for expiry checks
     const documents = await query<Record<string, unknown>>(
       `SELECT d.*, f.name AS firm_name, dm.uploadedBy
        FROM document d

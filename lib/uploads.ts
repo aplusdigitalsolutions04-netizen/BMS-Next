@@ -8,6 +8,13 @@ import { uploadFileToDrive, deleteDriveFile, downloadDriveFile, updateDriveFileC
 // here anymore -- everything now goes to Google Drive, see saveUploadedFile.
 export const UPLOADS_DIR = path.join(process.cwd(), 'uploads')
 
+// The name a bid's Drive folder gets: its GeM bid number, else its title.
+export async function getBidFolderName(bidId: string | null | undefined): Promise<string | null> {
+  if (!bidId) return null
+  const rows = await query<{ title: string; gemOrderId: string | null }>('SELECT title, gemOrderId FROM biddocument WHERE id = ?', [bidId])
+  return rows[0] ? (rows[0].gemOrderId || rows[0].title) : null
+}
+
 export function ensureUploadsDir() {
   if (!fs.existsSync(UPLOADS_DIR)) {
     fs.mkdirSync(UPLOADS_DIR, { recursive: true })
@@ -39,6 +46,8 @@ const DRIVE_FOLDERS: Record<string, string> = {
   generatedDoc: 'Contracts',
   template: 'Templates',
   bidPdf: 'Bid PDFs',
+  commonDoc: 'Common Documents',
+  bidDoc: 'Bid Documents',
 }
 
 // Firm-scoped doc types nest one level deeper: <Firm Name>/Documents, <Firm Name>/Contracts,
@@ -46,9 +55,14 @@ const DRIVE_FOLDERS: Record<string, string> = {
 // until later (a vendor responds to it), so there's no firm to nest it under at upload time.
 const FIRM_SCOPED_FOLDERS = new Set(['document', 'generatedDoc', 'template'])
 
-async function resolveParentFolderId(folder?: string, companyName?: string | null): Promise<string | undefined> {
+async function resolveParentFolderId(folder?: string, companyName?: string | null, bidName?: string | null): Promise<string | undefined> {
   const folderName = folder && DRIVE_FOLDERS[folder]
   if (!folderName) return undefined
+  // Files of a bid live under Bid Documents / <bid number>, so Drive is organised bid by bid.
+  if (folder === 'bidDoc') {
+    const base = await findOrCreateFolder(folderName)
+    return bidName && sanitizeFolderName(bidName) ? findOrCreateFolder(sanitizeFolderName(bidName), base) : base
+  }
   if (companyName && folder && FIRM_SCOPED_FOLDERS.has(folder)) {
     const firmFolderId = await findOrCreateFolder(sanitizeFolderName(companyName))
     return findOrCreateFolder(folderName, firmFolderId)
@@ -65,7 +79,7 @@ async function resolveParentFolderId(folder?: string, companyName?: string | nul
 export async function saveUploadedFile(
   file: File,
   fieldName: string,
-  options: { folder?: string; companyName?: string | null } = {}
+  options: { folder?: string; companyName?: string | null; bidName?: string | null } = {}
 ): Promise<{ fileName: string; filePath: string; fileSize: number; fileType: string; onDrive: boolean; driveError: string | null }> {
   const unique = `${Date.now()}-${Math.round(Math.random() * 1e9)}`
   const safe = sanitizeFilename(file.name)
@@ -73,7 +87,7 @@ export async function saveUploadedFile(
   const saveName = fieldName ? `${fieldName}-${unique}${ext}` : `${unique}-${safe}`
 
   const buffer = Buffer.from(await file.arrayBuffer())
-  const stored = await saveBufferAsUpload(buffer, saveName, file.type, options.folder, options.companyName)
+  const stored = await saveBufferAsUpload(buffer, saveName, file.type, options.folder, options.companyName, options.bidName)
 
   return {
     fileName: file.name,
@@ -93,13 +107,13 @@ export async function saveUploadedFile(
 // lost: the file is kept on this server's disk (uploads/) and the result says `onDrive: false` with the reason, so
 // the caller can warn the user. A file that is on disk but has no row in `drive_files` is "not on Drive"; the
 // "Migrate Existing Files" button in Settings > Google Drive moves such files to Drive later.
-export async function saveBufferAsUpload(buffer: Buffer, filename: string, mimetype?: string, folder?: string, companyName?: string | null) {
+export async function saveBufferAsUpload(buffer: Buffer, filename: string, mimetype?: string, folder?: string, companyName?: string | null, bidName?: string | null) {
   let driveError: string | null = null
   if (!process.env.GOOGLE_DRIVE_FOLDER_ID) {
     driveError = 'Google Drive is not set up on this server.'
   } else {
     try {
-      const parentFolderId = await resolveParentFolderId(folder, companyName)
+      const parentFolderId = await resolveParentFolderId(folder, companyName, bidName)
       const driveFile = await uploadFileToDrive(buffer, filename, mimetype, parentFolderId)
       await query(
         'INSERT INTO drive_files (id, filename, driveFileId, mimetype, size) VALUES (?, ?, ?, ?, ?)',

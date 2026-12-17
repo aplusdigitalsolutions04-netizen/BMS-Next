@@ -10,7 +10,7 @@ import toast from 'react-hot-toast';
 import ConfirmModal from '../UI/ConfirmModal';
 import { menuItems } from '../Layout/Sidebar';
 
-const ALL_PERMISSIONS: Permission[] = ['create', 'edit', 'delete', 'view', 'download', 'upload', 'approve', 'archive'];
+const ALL_PERMISSIONS: Permission[] = ['create', 'edit', 'delete', 'view', 'download', 'upload', 'archive'];
 
 const permColors: Record<string, string> = {
   create: '#3b82f6', edit: '#f59e0b', delete: '#ef4444', view: '#10b981',

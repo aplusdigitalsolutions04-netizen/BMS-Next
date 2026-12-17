@@ -5,7 +5,7 @@ import axios from 'axios'
 import { useRouter } from 'next/navigation'
 import { CalendarClock, MessagesSquare, ShieldCheck, AlertTriangle } from 'lucide-react'
 
-interface Task { closing: { id: string; label: string; endsAt: string; missingDocs: number }[]; chatUnread: number; approvals: number }
+interface Task { closing: { id: string; label: string; endsAt: string; missingDocs: number }[]; chatUnread: number }
 
 // "What needs me today": my bids closing within 7 days (with missing compulsory documents), unread chat tags and
 // documents waiting for my approval. Shows nothing when there is nothing to do.
@@ -18,7 +18,7 @@ export default function TodayPanel({ darkMode }: { darkMode: boolean }) {
     const i = setInterval(() => { if (!document.hidden) load() }, 60000)
     return () => clearInterval(i)
   }, [])
-  if (!t || (t.closing.length === 0 && !t.chatUnread && !t.approvals)) return null
+  if (!t || (t.closing.length === 0 && !t.chatUnread)) return null
 
   const card = darkMode ? 'bg-gray-800 border-gray-700' : 'bg-white border-gray-200'
   const sub = darkMode ? 'text-gray-400' : 'text-gray-500'
@@ -34,11 +34,6 @@ export default function TodayPanel({ darkMode }: { darkMode: boolean }) {
         {t.chatUnread > 0 && (
           <button onClick={() => router.push('/bid-docs')} className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-indigo-50 text-indigo-700 text-xs font-semibold">
             <MessagesSquare size={14} /> {t.chatUnread} unread chat message{t.chatUnread > 1 ? 's' : ''}
-          </button>
-        )}
-        {t.approvals > 0 && (
-          <button onClick={() => router.push('/approvals')} className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-amber-50 text-amber-700 text-xs font-semibold">
-            <ShieldCheck size={14} /> {t.approvals} document{t.approvals > 1 ? 's' : ''} waiting for approval
           </button>
         )}
       </div>

@@ -9,7 +9,7 @@ import { NAV_START_EVENT } from './RouteProgress';
 import {
   LayoutDashboard, Building2, FileText, FolderOpen, Users, Shield,
   ClipboardList, BarChart3, Search, Settings, Tag, Layers,
-  Clock, Bell, HardDrive, X, Pin, PinOff, Truck, KeyRound, ChevronLeft, ChevronRight, FileCode2, ShieldCheck, Table2, ChevronDown, Link2, Bot, SlidersHorizontal, Calculator, Flag, MessageSquareWarning, MessagesSquare } from 'lucide-react';
+  Clock, Bell, HardDrive, X, Pin, PinOff, Truck, KeyRound, ChevronLeft, ChevronRight, FileCode2, Table2, ChevronDown, Link2, Bot, SlidersHorizontal, Calculator, Flag, MessageSquareWarning, MessagesSquare } from 'lucide-react';
 
 // Sections kept out of the sidebar and Ctrl+K. Their pages, permissions and data stay in place; remove a name from this
 // list to show the section again.
@@ -19,7 +19,6 @@ export const menuItems: { id: ViewMode; label: string; icon: React.ReactNode; se
   { id: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard size={20} />, section: 'Main' },
   { id: 'firms', label: 'Firm Management', icon: <Building2 size={20} />, section: 'Firm' },
   { id: 'documents', label: 'Documents', icon: <FileText size={20} />, section: 'Firm' },
-  { id: 'approvals', label: 'Document Approvals', icon: <ShieldCheck size={20} />, section: 'Firm' },
   { id: 'bids', label: 'AI Analyser', icon: <Bot size={20} />, section: 'Bid Process' },
   { id: 'saved-bids', label: 'Saved Bids', icon: <FolderOpen size={20} />, section: 'Bid Process' },
   { id: 'templates', label: 'Bid Templates', icon: <FileCode2 size={20} />, section: 'Bid' },
@@ -101,7 +100,6 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }: { mobileO
   const FOLDING_SECTIONS = ['Firm', 'Bid Process', 'Bid', 'Tools', 'Courier', 'Masters', 'Admin', 'System'];
 
   const expiryCount = state.expiryAlerts.filter(a => !a.isAcknowledged).length;
-  const pendingApprovals = state.documents.filter(d => !d.isDeleted && d.approvalStatus === 'PENDING' && d.bidDocumentId).length;
 
   // Firm and Bid start open (they hold the daily-use pages); the rest start collapsed. A user's
   // own expand/collapse choices are then persisted (see below) so they aren't reset every time.
@@ -268,7 +266,6 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }: { mobileO
             const badge =
               item.id === 'expiry' ? { n: expiryCount, cls: 'bg-orange-100 text-orange-700' }
               : item.id === 'notifications' ? { n: unreadCount, cls: 'bg-red-100 text-red-600' }
-              : item.id === 'approvals' ? { n: pendingApprovals, cls: 'bg-amber-100 text-amber-700' }
               : null;
             return (
               <button

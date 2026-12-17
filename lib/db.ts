@@ -204,6 +204,19 @@ async function ensureTables() {
       lastReadOn DATETIME NOT NULL,
       PRIMARY KEY (userId, bidId)
     )`,
+    // Documents kept once for reuse in many bids (Bid Submission Files > Common Documents). Adding one to a bid copies the file.
+    `CREATE TABLE IF NOT EXISTS \`common_document\` (
+      id VARCHAR(36) PRIMARY KEY,
+      title VARCHAR(255) NOT NULL,
+      fileName VARCHAR(500) NOT NULL,
+      filePath VARCHAR(500) NOT NULL,
+      fileSize BIGINT NULL,
+      fileType VARCHAR(255) NULL,
+      uploadedBy VARCHAR(255) NULL,
+      createdOn DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      isDeleted TINYINT(1) NOT NULL DEFAULT 0,
+      INDEX idx_common_deleted (isDeleted)
+    )`,
     // A bid's team, in working order. One member is 'active' (the current assignee), earlier ones 'done', the rest 'waiting'.
     `CREATE TABLE IF NOT EXISTS \`bid_team\` (
       id VARCHAR(36) PRIMARY KEY,
@@ -297,11 +310,11 @@ async function ensureColumns() {
     'ALTER TABLE `biddocument` ADD COLUMN department VARCHAR(255) NULL',
     // Document & DocumentMeta fixes
     'ALTER TABLE `document` ADD COLUMN bidDocumentId VARCHAR(255)',
-    // Copies of one uploaded file placed in several bids share this id ("Shared in N bids")
-    'ALTER TABLE `document` ADD COLUMN shareGroup VARCHAR(36) NULL',
     // Documents uploaded against a bid (via Bid Documents tab) have no firmId -- make it nullable
     'ALTER TABLE `document` MODIFY COLUMN firmId VARCHAR(255) NULL',
-    'ALTER TABLE `documentmeta` ADD COLUMN approvalStatus VARCHAR(50) DEFAULT "PENDING"',
+    'ALTER TABLE `documentmeta` ADD COLUMN approvalStatus VARCHAR(50) DEFAULT "APPROVED"',
+    // Documents no longer need approval: new rows default to APPROVED (older databases had PENDING as the default)
+    "ALTER TABLE `documentmeta` MODIFY COLUMN approvalStatus VARCHAR(50) DEFAULT 'APPROVED'",
     'ALTER TABLE `documentmeta` ADD COLUMN approvedBy VARCHAR(255)',
     'ALTER TABLE `documentmeta` ADD COLUMN approvedOn DATETIME',
     'ALTER TABLE `documentmeta` ADD COLUMN approvalNote TEXT',
@@ -527,6 +540,12 @@ async function ensureSeedData() {
     } catch (e: any) {
       console.error(`Error seeding BID_STATUS entry ${code}:`, e.message);
     }
+  }
+  // Document approval was removed: anything still waiting for approval is simply a normal document now.
+  try {
+    await getPool().execute(`UPDATE documentmeta SET approvalStatus = 'APPROVED' WHERE approvalStatus = 'PENDING' OR approvalStatus IS NULL`)
+  } catch (e: any) {
+    console.error('Error clearing pending document approvals:', e.message)
   }
   // Replaced the old PENDING/WON/LOST set with the GeM evaluation-stage statuses above --
   // soft-delete any leftover old codes so they stop showing up as selectable options.

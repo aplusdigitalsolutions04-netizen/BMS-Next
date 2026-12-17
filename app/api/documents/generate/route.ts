@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { checkBidLock, checkDocumentBidLock } from '@/lib/uploadLock'
 import path from 'path'
 import { query } from '@/lib/db'
-import { saveUploadedFile, saveBufferAsUpload, readUploadedFileBuffer } from '@/lib/uploads'
+import { saveUploadedFile, saveBufferAsUpload, readUploadedFileBuffer, getBidFolderName } from '@/lib/uploads'
 import { marked } from 'marked'
 import { getLetterSettings, pickField } from '@/lib/letterSettings'
 import { toLines } from '@/lib/letterFormat'
@@ -458,7 +458,9 @@ export async function POST(req: NextRequest) {
 
     const uniqueFilename = `generated_${Date.now()}.html`
     const htmlBuffer = Buffer.from(fullHtml, 'utf8')
-    const storedDoc = await saveBufferAsUpload(htmlBuffer, uniqueFilename, 'text/html', 'generatedDoc', (firm?.name as string) || null)
+    const storedDoc = bidDocumentId
+      ? await saveBufferAsUpload(htmlBuffer, uniqueFilename, 'text/html', 'bidDoc', null, await getBidFolderName(bidDocumentId))
+      : await saveBufferAsUpload(htmlBuffer, uniqueFilename, 'text/html', 'generatedDoc', (firm?.name as string) || null)
 
     const fileSize = htmlBuffer.byteLength
     const filePath = `/uploads/${uniqueFilename}`

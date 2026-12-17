@@ -15,7 +15,7 @@ import { menuItems } from './Sidebar'
 const ACTION_LABELS: Record<string, string> = {
   create: 'Create', edit: 'Edit', delete: 'Delete', view: 'View', download: 'Download',
   upload: 'Upload', approve: 'Approve', archive: 'Archive',
-  'bid:edit-parameters': 'Edit Bid Parameters', 'show:assign-column': 'See the Assigned-To column', 'reports:generate-weekly': 'Generate the weekly report',
+  'bid:edit-parameters': 'Edit Bid Parameters', 'show:assign-column': 'See the Assigned-To column', 'reports:generate-weekly': 'Generate the weekly report', 'bid:edit-after-lock': 'Edit bids after they are locked',
 }
 
 function label(perm: string): string {

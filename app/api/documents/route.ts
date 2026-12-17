@@ -3,7 +3,7 @@ import { checkBidLock, checkDocumentBidLock } from '@/lib/uploadLock'
 import { requirePerm } from '@/lib/access'
 import { query } from '@/lib/db'
 import { dispatchNotification } from '@/lib/email'
-import { saveUploadedFile, getFirmName } from '@/lib/uploads'
+import { saveUploadedFile, getFirmName, getBidFolderName } from '@/lib/uploads'
 import { getUploadSettings } from '@/lib/appSettings'
 
 export async function GET() {
@@ -117,7 +117,9 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: `"${file.name}" is larger than the ${maxFileMb} MB upload limit set in Settings.` }, { status: 413 })
       }
       const companyName = await getFirmName(firmId)
-      const saved = await saveUploadedFile(file, 'file', { folder: 'document', companyName })
+      const saved = bidDocumentId
+        ? await saveUploadedFile(file, 'file', { folder: 'bidDoc', bidName: await getBidFolderName(bidDocumentId) })
+        : await saveUploadedFile(file, 'file', { folder: 'document', companyName })
       fileName = saved.fileName
       fileSize = saved.fileSize
       fileType = saved.fileType
@@ -136,7 +138,7 @@ export async function POST(req: NextRequest) {
     )
     // Documents uploaded against a bid need manager approval (auto-removed after 2 days if
     // untouched); plain company documents go straight to APPROVED.
-    const initialApprovalStatus = bidDocumentId ? 'PENDING' : 'APPROVED'
+    const initialApprovalStatus = 'APPROVED'   // documents no longer wait for approval
 
     await query(
       `INSERT INTO documentmeta (id, documentId, categoryCode, departmentCode, statusCode, description, keywords, fileName, fileSize, fileType, tags, filePath, uploadedBy, uploadDate, version, approvalStatus) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), 1, ?)`,
@@ -149,19 +151,11 @@ export async function POST(req: NextRequest) {
         const context = firmId
           ? (await query<Record<string, unknown>>(`SELECT name FROM firm WHERE id = ?`, [firmId]))[0]?.name || ''
           : (bidDocumentId ? `Bid #${bidDocumentId.slice(0, 8)}` : '')
-        if (initialApprovalStatus === 'PENDING') {
-          await query(
-            `INSERT INTO notification (id, title, message, type, isRead, createdOn) VALUES (?, ?, ?, ?, 0, NOW())`,
-            [crypto.randomUUID(), 'Document Pending Approval', `Document '${title}'${context ? ` for ${context}` : ''} uploaded by ${uploadedBy || 'a user'} needs approval within 2 days or it will be auto-removed.`, 'warning']
-          )
-          dispatchNotification('Document Pending Approval', `Document '${title}'${context ? ` for ${context}` : ''} needs your approval within 2 days.`, uploadedBy)
-        } else {
-          await query(
-            `INSERT INTO notification (id, title, message, type, isRead, createdOn) VALUES (?, ?, ?, ?, 0, NOW())`,
-            [crypto.randomUUID(), 'Document Uploaded', `Document '${title}'${context ? ` for ${context}` : ''} was uploaded by ${uploadedBy || 'a user'}.`, 'success']
-          )
-          dispatchNotification('Document Uploaded', `Document '${title}'${context ? ` for ${context}` : ''} was uploaded.`, uploadedBy)
-        }
+        await query(
+          `INSERT INTO notification (id, title, message, type, isRead, createdOn) VALUES (?, ?, ?, ?, 0, NOW())`,
+          [crypto.randomUUID(), 'Document Uploaded', `Document '${title}'${context ? ` for ${context}` : ''} was uploaded by ${uploadedBy || 'a user'}.`, 'success']
+        )
+        dispatchNotification('Document Uploaded', `Document '${title}'${context ? ` for ${context}` : ''} was uploaded.`, uploadedBy)
       } catch (err) {
         console.error('Document upload notification failed:', err)
       }

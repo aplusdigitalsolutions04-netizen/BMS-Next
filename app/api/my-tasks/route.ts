@@ -32,13 +32,9 @@ export async function GET(req: NextRequest) {
        WHERE m.isDeleted = 0 AND m.senderId <> ? AND m.createdOn > r.lastReadOn`, [meId, meId])
     const chatUnread = Number(unreadRows[0]?.n || 0) + Number(unreadRows2[0]?.n || 0)
 
-    let approvals = 0
-    if (await userHasPerm(meId, 'approve', 'tab:approvals')) {
-      approvals = Number((await query<{ n: number }>(`SELECT COUNT(*) n FROM documentmeta dm JOIN document d ON d.id = dm.documentId WHERE d.isDeleted = 0 AND dm.approvalStatus = 'PENDING'`))[0]?.n || 0)
-    }
-    return NextResponse.json({ closing, chatUnread, approvals })
+    return NextResponse.json({ closing, chatUnread })
   } catch (e) {
     console.error('my-tasks error:', e)
-    return NextResponse.json({ closing: [], chatUnread: 0, approvals: 0 })
+    return NextResponse.json({ closing: [], chatUnread: 0 })
   }
 }

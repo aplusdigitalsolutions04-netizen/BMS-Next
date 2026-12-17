@@ -18,7 +18,6 @@ const JUMPS: { key: string; view: string; label: string }[] = [
   { key: 't', view: 'templates', label: 'Bid Templates' },
   { key: 'e', view: 'expiry', label: 'Expiry Alerts' },
   { key: 'i', view: 'courier', label: 'India Post courier' },
-  { key: 'a', view: 'approvals', label: 'Document Approvals' },
   { key: 'u', view: 'users', label: 'Users' },
   { key: 'r', view: 'reports', label: 'Reports' },
   { key: 'g', view: 'settings', label: 'Settings' },

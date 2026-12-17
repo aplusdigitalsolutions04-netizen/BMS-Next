@@ -18,10 +18,11 @@ export function useAutomationSettings(): AutomationSettings | null {
 }
 
 // Is this bid's document area view-only right now? (mirror of lib/uploadLock.ts, used to hide the buttons)
-export function bidLockInfo(s: AutomationSettings | null, bidEndDate: string | null | undefined, isAdmin: boolean): { locked: boolean; endsAt?: Date; days?: number } {
+export function bidLockInfo(s: AutomationSettings | null, bidEndDate: string | null | undefined, isAdmin: boolean, hasBypass = false): { locked: boolean; endsAt?: Date; days?: number } {
   if (!s?.uploadLock.enabled || !bidEndDate) return { locked: false }
   const end = new Date(bidEndDate)
   if (Date.now() < end.getTime() - s.uploadLock.daysBefore * 86_400_000) return { locked: false }
   if (s.uploadLock.adminExempt && isAdmin) return { locked: false }
+  if (!isAdmin && hasBypass) return { locked: false }   // has the special permission "Edit locked bids"
   return { locked: true, endsAt: end, days: s.uploadLock.daysBefore }
 }

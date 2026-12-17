@@ -310,7 +310,6 @@ export default function Dashboard() {
     },
   ];
 
-  const pendingApprovals = documents.filter(d => !d.isDeleted && d.approvalStatus === 'PENDING' && d.bidDocumentId).length;
 
   return (
     <div className="space-y-6">
@@ -437,8 +436,6 @@ export default function Dashboard() {
             cls: darkMode ? 'bg-red-500/10 text-red-300 border-red-500/20' : 'bg-red-50 text-red-700 border-red-100' },
           { n: soonAlerts, label: 'expiring soon', icon: <AlertTriangle size={16} />, to: 'expiry',
             cls: darkMode ? 'bg-amber-500/10 text-amber-300 border-amber-500/20' : 'bg-amber-50 text-amber-800 border-amber-100' },
-          { n: pendingApprovals, label: pendingApprovals === 1 ? 'approval pending' : 'approvals pending', icon: <ShieldCheck size={16} />, to: 'approvals',
-            cls: darkMode ? 'bg-gray-800 text-gray-200 border-gray-700' : 'bg-stone-100 text-stone-700 border-stone-200' },
         ].filter(c => c.n > 0);
         if (state.isDataLoading) return null;
         if (chips.length === 0) {
